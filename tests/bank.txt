@@ -1,0 +1,8 @@
+address 1024, 4 bytes
+  start  100
+  #1  100 -> 150  by deposit (offset 0x44)
+  #2  150 -> 120  by withdraw (offset 0x56)
+  #3  120 -> 0  by clear_note (offset 0x63)
+  #4  0 -> 5  by deposit (offset 0x44)
+  end    5
+writes: 4

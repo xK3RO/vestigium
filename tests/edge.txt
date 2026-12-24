@@ -1,0 +1,10 @@
+address 0, 4 bytes
+  start  0
+  #1  0 -> 1  by setup (offset 0x3b)
+  #2  1 -> 2  by twice (offset 0x45)
+  #3  2 -> 3  by twice (offset 0x4c)
+  #4  3 -> 3  by twice (offset 0x53)
+  #5  3 -> 259  by crash (offset 0x5d)
+  the program trapped in crash (offset 0x60)
+  end    259
+writes: 5
