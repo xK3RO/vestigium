@@ -1,5 +1,7 @@
 //! Vestigium: a Wasmtime debugger plugin that lists every change to a value.
 
+mod watch;
+
 wit_bindgen::generate!({
     world: "bytecodealliance:wasmtime/debug-main",
     path: "wit",
@@ -12,10 +14,10 @@ struct Vestigium;
 export!(Vestigium);
 
 impl exports::bytecodealliance::wasmtime::debugger::Guest for Vestigium {
-    fn debug(_debuggee: &Debuggee, args: Vec<String>) {
-        match parse_args(&args) {
-            Ok((addr, len)) => println!("address {addr}, {len} bytes"),
-            Err(message) => print_debugger_info(&message),
+    fn debug(debuggee: &Debuggee, args: Vec<String>) {
+        let result = parse_args(&args).and_then(|(addr, len)| watch::run(debuggee, addr, len));
+        if let Err(message) = result {
+            print_debugger_info(&message);
         }
     }
 }
