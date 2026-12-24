@@ -11,6 +11,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+wasmparser = { version = "0.264.0", default-features = false, features = ["std", "simd", "component-model"] }
 wit-bindgen = { version = "0.64.0", default-features = false, features = ["macros"] }
 
 [profile.release]

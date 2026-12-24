@@ -3,6 +3,8 @@
 use crate::bytecodealliance::wasmtime::debuggee::{
     Debuggee, Event, EventFuture, Memory, ResumptionValue,
 };
+use crate::names::FunctionNames;
+use std::collections::HashMap;
 
 pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
     let Some(memory) = find_memory(debuggee)? else {
@@ -17,6 +19,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
             .get_bytes(debuggee, addr, len)
             .map_err(|e| format!("can't read address {addr}: {e:?}"))
     };
+    let mut names = Names::default();
     let mut value = read()?;
     let mut count = 0;
     println!("address {addr}, {len} bytes");
@@ -42,7 +45,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
             Event::Watchpoint(_) => {
                 // We stop just before the write, so step over it to see
                 // the new value.
-                let place = current_place(debuggee);
+                let place = names.current_place(debuggee);
                 event = step(debuggee)?;
                 if matches!(event, Event::Complete) {
                     return Err("the program ended in the middle of a write".into());
@@ -62,7 +65,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
             }
             Event::Complete => break,
             Event::Trap => {
-                println!("  the program trapped in {}", current_place(debuggee));
+                println!("  the program trapped in {}", names.current_place(debuggee));
                 event = resume(debuggee)?;
             }
             _ => event = resume(debuggee)?,
@@ -97,16 +100,32 @@ fn step(debuggee: &Debuggee) -> Result<Event, String> {
     EventFuture::finish(future, debuggee).map_err(|e| format!("can't step: {e:?}"))
 }
 
-/// Describes where the program is stopped, like `function 2 (offset 0x8c)`.
-fn current_place(debuggee: &Debuggee) -> String {
-    try_current_place(debuggee).unwrap_or_else(|| "an unknown place".into())
+/// Function names, read once per module.
+#[derive(Default)]
+struct Names {
+    modules: HashMap<u64, FunctionNames>,
 }
 
-fn try_current_place(debuggee: &Debuggee) -> Option<String> {
-    let frame = debuggee.exit_frames().into_iter().next()?;
-    let func = frame.get_func_index(debuggee).ok()?;
-    let pc = frame.get_pc(debuggee).ok()?;
-    Some(format!("function {func} (offset {pc:#x})"))
+impl Names {
+    /// Describes where the program is stopped, like `deposit (offset 0x8c)`.
+    fn current_place(&mut self, debuggee: &Debuggee) -> String {
+        self.try_current_place(debuggee)
+            .unwrap_or_else(|| "an unknown place".into())
+    }
+
+    fn try_current_place(&mut self, debuggee: &Debuggee) -> Option<String> {
+        let frame = debuggee.exit_frames().into_iter().next()?;
+        let func = frame.get_func_index(debuggee).ok()?;
+        let pc = frame.get_pc(debuggee).ok()?;
+        let module = frame.get_instance(debuggee).ok()?.get_module(debuggee);
+        let names = self.modules.entry(module.unique_id()).or_insert_with(|| {
+            module
+                .bytecode()
+                .map(|bytes| FunctionNames::parse(&bytes))
+                .unwrap_or_default()
+        });
+        Some(format!("{} (offset {pc:#x})", names.get(func)))
+    }
 }
 
 /// Shows 1, 2, 4 and 8 byte values as whole numbers and others as hex bytes.
