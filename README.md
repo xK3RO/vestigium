@@ -1,0 +1,68 @@
+# Vestigium
+
+Lists every change to a value in a recorded WebAssembly run.
+
+A normal debugger shows a wrong value but not how it got that way. Vestigium
+replays a recording and prints each write to one address: the old value, the
+new value, and the function that wrote it.
+
+```
+address 1024, 4 bytes
+  start  100
+  #1  100 -> 150  by deposit (offset 0x44)
+  #2  150 -> 120  by withdraw (offset 0x56)
+  #3  120 -> 0  by clear_note (offset 0x63)
+  #4  0 -> 5  by deposit (offset 0x44)
+  end    5
+writes: 4
+```
+
+Here `clear_note` should never touch the balance, so that is the bug.
+
+## What works today
+
+- Memory addresses in the program's first memory
+- Writes by the program, with the function name and bytecode offset
+- Changes made by the host, such as random bytes. Several host writes in a
+  row show up as one change.
+
+There is no timeline view yet, and no source lines, globals or locals.
+
+## Run it
+
+You need Rust, and a development build of Wasmtime (53.0.0-dev), because
+replay isn't in a release as of December 24, 2026.
+
+```
+rustup target add wasm32-wasip2
+cargo build --release
+wasmtime run -R path=bank-trace -R bundle examples/bank.wat
+wasmtime replay -D debugger=target/wasm32-wasip2/release/vestigium.wasm \
+  -D inherit-stdout -D arg=1024 bank-trace
+```
+
+The first `-D arg` is the address. A second one sets the length in bytes,
+which is 4 if you leave it out.
+
+`./test.sh` checks the examples. It looks for Wasmtime in `~/vestigium-try`,
+or wherever `WASMTIME` points.
+
+## How it works
+
+Vestigium is a Wasmtime debugger plugin. It sets a watchpoint on the address,
+which stops the program just before each write. It then steps over the write
+and reads the new value. Watchpoints don't see writes by the host, so it also
+checks whether the value moved between stops.
+
+## Earlier work
+
+- [Wasmtime](https://github.com/bytecodealliance/wasmtime) does the recording,
+  replay and watchpoints. `wit/` is copied from it.
+- [Pernosco](https://pernos.co) explores the history of values in recordings
+  of native programs.
+- [MoonWalk](https://github.com/wangzh12023/moonwalk) explains why a value is
+  what it is in MoonBit programs.
+
+## License
+
+Apache 2.0 with LLVM exceptions, the same as Wasmtime.
