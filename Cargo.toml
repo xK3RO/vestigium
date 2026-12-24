@@ -1,0 +1,17 @@
+[package]
+name = "vestigium"
+version = "0.1.0"
+edition = "2024"
+description = "Lists every change to a value in a recorded WebAssembly run"
+license = "Apache-2.0 WITH LLVM-exception"
+repository = "https://github.com/xK3RO/vestigium"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.64.0", default-features = false, features = ["macros"] }
+
+[profile.release]
+strip = true
