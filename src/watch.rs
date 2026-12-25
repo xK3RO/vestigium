@@ -3,6 +3,7 @@
 use crate::bytecodealliance::wasmtime::debuggee::{
     Debuggee, Event, EventFuture, Memory, ResumptionValue,
 };
+use crate::lines::SourceLines;
 use crate::names::FunctionNames;
 use std::collections::HashMap;
 
@@ -19,7 +20,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
             .get_bytes(debuggee, addr, len)
             .map_err(|e| format!("can't read address {addr}: {e:?}"))
     };
-    let mut names = Names::default();
+    let mut places = Places::default();
     let mut value = read()?;
     let mut count = 0;
     println!("address {addr}, {len} bytes");
@@ -45,7 +46,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
             Event::Watchpoint(_) => {
                 // We stop just before the write, so step over it to see
                 // the new value.
-                let place = names.current_place(debuggee);
+                let place = places.current_place(debuggee);
                 event = step(debuggee)?;
                 if matches!(event, Event::Complete) {
                     return Err("the program ended in the middle of a write".into());
@@ -65,7 +66,10 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
             }
             Event::Complete => break,
             Event::Trap => {
-                println!("  the program trapped in {}", names.current_place(debuggee));
+                println!(
+                    "  the program trapped in {}",
+                    places.current_place(debuggee)
+                );
                 event = resume(debuggee)?;
             }
             _ => event = resume(debuggee)?,
@@ -100,14 +104,15 @@ fn step(debuggee: &Debuggee) -> Result<Event, String> {
     EventFuture::finish(future, debuggee).map_err(|e| format!("can't step: {e:?}"))
 }
 
-/// Function names, read once per module.
+/// Function names and source lines, read once per module.
 #[derive(Default)]
-struct Names {
-    modules: HashMap<u64, FunctionNames>,
+struct Places {
+    modules: HashMap<u64, (FunctionNames, SourceLines)>,
 }
 
-impl Names {
-    /// Describes where the program is stopped, like `deposit (offset 0x8c)`.
+impl Places {
+    /// Describes where the program is stopped, like `deposit (offset 0x8c)`,
+    /// or `deposit at bank.rs:12 (offset 0x8c)` if the module has debug info.
     fn current_place(&mut self, debuggee: &Debuggee) -> String {
         self.try_current_place(debuggee)
             .unwrap_or_else(|| "an unknown place".into())
@@ -118,13 +123,16 @@ impl Names {
         let func = frame.get_func_index(debuggee).ok()?;
         let pc = frame.get_pc(debuggee).ok()?;
         let module = frame.get_instance(debuggee).ok()?.get_module(debuggee);
-        let names = self.modules.entry(module.unique_id()).or_insert_with(|| {
-            module
-                .bytecode()
-                .map(|bytes| FunctionNames::parse(&bytes))
-                .unwrap_or_default()
+        let (names, lines) = self.modules.entry(module.unique_id()).or_insert_with(|| {
+            let bytes = module.bytecode().unwrap_or_default();
+            (FunctionNames::parse(&bytes), SourceLines::parse(&bytes))
         });
-        Some(format!("{} (offset {pc:#x})", names.get(func)))
+        let line = lines.get(pc).map(|line| format!(" at {line}"));
+        Some(format!(
+            "{}{} (offset {pc:#x})",
+            names.get(func),
+            line.unwrap_or_default()
+        ))
     }
 }
 

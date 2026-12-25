@@ -11,6 +11,8 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+addr2line = { version = "0.27.1", default-features = false, features = ["std"] }
+gimli = { version = "0.34.1", default-features = false, features = ["endian-reader", "std"] }
 rustc-demangle = "0.1.28"
 wasmparser = { version = "0.264.0", default-features = false, features = ["std", "simd", "component-model"] }
 wit-bindgen = { version = "0.64.0", default-features = false, features = ["macros"] }

@@ -5,17 +5,37 @@ cd "$(dirname "$0")" || exit 1
 wasmtime="${WASMTIME:-$HOME/vestigium-try/wasmtime}"
 plugin=target/wasm32-wasip2/release/vestigium.wasm
 traces=$(mktemp -d)
+here=$(pwd -P)
 trap 'rm -rf "$traces"' EXIT
 failed=0
 
 check() {
   name=$1 address=$2 length=$3
   "$wasmtime" run -R path="$traces/$name" -R bundle "examples/$name.wat" > /dev/null 2>&1
+  replay_and_compare
+}
+
+# Like check, but for a Rust program that prints its own address.
+check_rust() {
+  name=$1 length=$2
+  rustc --edition 2024 --target wasm32-wasip1 -g "$here/examples/$name.rs" \
+    -o "$traces/$name.wasm" || exit 1
+  address=$("$wasmtime" run -R path="$traces/$name" -R bundle "$traces/$name.wasm")
+  replay_and_compare
+}
+
+replay_and_compare() {
   "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
     -D arg="$address" -D arg="$length" "$traces/$name" > "$traces/$name.txt" 2>&1
   # The random value differs in every recording, so hide it.
   if [ "$name" = late ]; then
     sed -E 's/[0-9]{3,}/RANDOM/g' "$traces/$name.txt" > "$traces/hidden"
+    mv "$traces/hidden" "$traces/$name.txt"
+  fi
+  # Addresses, offsets and folders depend on the compiler and the computer.
+  if [ -f "examples/$name.rs" ]; then
+    sed -E -e "s|$here/||" -e "s/$address/ADDRESS/" -e 's/offset 0x[0-9a-f]+/offset HIDDEN/' \
+      "$traces/$name.txt" | grep -v '^ADDRESS$' > "$traces/hidden"
     mv "$traces/hidden" "$traces/$name.txt"
   fi
   if diff "tests/$name.txt" "$traces/$name.txt"; then
@@ -31,4 +51,5 @@ check bank 1024 4
 check edge 0 4
 check late 64 8
 check overrun 65532 4
+check_rust score 4
 exit $failed

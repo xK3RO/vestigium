@@ -1,0 +1,7 @@
+address ADDRESS, 4 bytes
+  start  100
+  #1  100 -> 105  by score::add_points at examples/score.rs:10 (offset HIDDEN)
+  #2  105 -> 20  by score::add_bonus at examples/score.rs:15 (offset HIDDEN)
+  #3  20 -> 27  by score::add_points at examples/score.rs:10 (offset HIDDEN)
+  end    27
+writes: 3

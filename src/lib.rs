@@ -1,5 +1,6 @@
 //! Vestigium: a Wasmtime debugger plugin that lists every change to a value.
 
+mod lines;
 mod names;
 mod watch;
 

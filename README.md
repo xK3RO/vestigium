@@ -4,7 +4,7 @@ Lists every change to a value in a recorded WebAssembly run.
 
 A normal debugger shows a wrong value but not how it got that way. Vestigium
 replays a recording and prints each write to one address: the old value, the
-new value, and the function that wrote it.
+new value, and the function and source line that wrote it.
 
 ```
 address 1024, 4 bytes
@@ -23,10 +23,12 @@ Here `clear_note` should never touch the balance, so that is the bug.
 
 - Memory addresses in the program's first memory
 - Writes by the program, with the function name and bytecode offset
+- Source lines, for programs compiled with debug info (`-g`). Tried with Rust
+  and C.
 - Changes made by the host, such as random bytes. Several host writes in a
   row show up as one change.
 
-There is no timeline view yet, and no source lines, globals or locals.
+There is no timeline view yet, and no globals or locals.
 
 ## Run it
 
@@ -43,6 +45,21 @@ wasmtime replay -D debugger=target/wasm32-wasip2/release/vestigium.wasm \
 
 The first `-D arg` is the address. A second one sets the length in bytes,
 which is 4 if you leave it out.
+
+With a Rust program, compile it with `-g` to see source lines. This one prints
+the address to watch:
+
+```
+rustup target add wasm32-wasip1
+rustc --edition 2024 --target wasm32-wasip1 -g examples/score.rs
+wasmtime run -R path=score-trace -R bundle score.wasm
+```
+
+Replay it the same way with that address, and each write ends like this:
+
+```
+  #2  105 -> 20  by score::add_bonus at /home/me/vestigium/examples/score.rs:15 (offset 0x667)
+```
 
 `./test.sh` checks the examples. It looks for Wasmtime in `~/vestigium-try`,
 or wherever `WASMTIME` points.
