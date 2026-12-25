@@ -1,0 +1,25 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable && rustup default stable
+      - run: rustup target add wasm32-wasip1 wasm32-wasip2
+      # replay is only in Wasmtime's development builds so far
+      - name: Get Wasmtime
+        run: |
+          base=https://github.com/bytecodealliance/wasmtime/releases/download
+          curl -sSfL "$base/dev/wasmtime-dev-x86_64-linux.tar.xz" | tar xJ
+          mv wasmtime-dev-x86_64-linux "$HOME/vestigium-try"
+          "$HOME/vestigium-try/wasmtime" --version
+      - run: ./test.sh
