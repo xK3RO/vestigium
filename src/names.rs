@@ -1,5 +1,6 @@
 //! Finds function names in a module's exports and optional "name" section.
 
+use rustc_demangle::demangle;
 use std::collections::HashMap;
 use wasmparser::{ExternalKind, KnownCustom, Name, Parser, Payload, TypeRef};
 
@@ -53,7 +54,8 @@ impl FunctionNames {
     pub fn get(&self, defined_index: u32) -> String {
         let index = self.imported + defined_index;
         match self.names.get(&index) {
-            Some(name) => name.clone(),
+            // Rust names are stored in an encoded form. Others stay the same.
+            Some(name) => format!("{:#}", demangle(name)),
             None => format!("function {index}"),
         }
     }
