@@ -27,8 +27,9 @@ Here `clear_note` should never touch the balance, so that is the bug.
   and C.
 - Changes made by the host, such as random bytes. Several host writes in a
   row show up as one change.
+- A timeline page with a chart and a table, in `viewer/`
 
-There is no timeline view yet, and no globals or locals.
+Globals and locals don't work yet.
 
 ## Run it
 
@@ -63,6 +64,20 @@ Replay it the same way with that address, and each write ends like this:
 
 Add `-D arg=json` at the end to get the history as one line of JSON, for other
 programs to read. Each value is a list of bytes.
+
+## See the timeline
+
+Save that output to a file, then open `viewer/timeline.html` in a browser and
+choose the file:
+
+```
+wasmtime replay -D debugger=target/wasm32-wasip2/release/vestigium.wasm \
+  -D inherit-stdout -D arg=1024 -D arg=json bank-trace > bank.json
+```
+
+Click a point on the chart to see which write it was. Nothing is uploaded, and
+the page works offline. With more than 500 writes the chart is only a line,
+but the table still lists them all.
 
 `./test.sh` checks the examples. It looks for Wasmtime in `~/vestigium-try`,
 or wherever `WASMTIME` points.
