@@ -52,4 +52,14 @@ check edge 0 4
 check late 64 8
 check overrun 65532 4
 check_rust score 4
+
+# The JSON has to be valid, and hold the same history as the text.
+"$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
+  -D arg=0 -D arg=json "$traces/edge" 2> /dev/null > "$traces/edge.json"
+if diff tests/edge.json "$traces/edge.json" && python3 -m json.tool "$traces/edge.json" > /dev/null; then
+  echo "ok    json"
+else
+  echo "FAIL  json"
+  failed=1
+fi
 exit $failed

@@ -5,9 +5,10 @@ use crate::bytecodealliance::wasmtime::debuggee::{
 };
 use crate::lines::SourceLines;
 use crate::names::FunctionNames;
+use crate::report::{Place, Report, Writer};
 use std::collections::HashMap;
 
-pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
+pub fn run(debuggee: &Debuggee, addr: u64, len: u64, json: bool) -> Result<(), String> {
     let Some(memory) = find_memory(debuggee)? else {
         return Err("the program ended without creating a memory".into());
     };
@@ -22,9 +23,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
     };
     let mut places = Places::default();
     let mut value = read()?;
-    let mut count = 0;
-    println!("address {addr}, {len} bytes");
-    println!("  start  {}", show(&value));
+    let mut report = Report::start(json, addr, &value);
 
     let mut event = resume(debuggee)?;
     loop {
@@ -33,12 +32,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
         if matches!(event, Event::Watchpoint(_) | Event::Complete) {
             let now = read()?;
             if now != value {
-                count += 1;
-                println!(
-                    "  #{count}  {} -> {}  by the host",
-                    show(&value),
-                    show(&now)
-                );
+                report.change(&value, &now, &Writer::Host);
                 value = now;
             }
         }
@@ -55,8 +49,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
                     continue;
                 }
                 let now = read()?;
-                count += 1;
-                println!("  #{count}  {} -> {}  by {place}", show(&value), show(&now));
+                report.change(&value, &now, &place);
                 value = now;
                 // The step can stop on the next watched write. If so,
                 // handle that one before moving on.
@@ -66,17 +59,13 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64) -> Result<(), String> {
             }
             Event::Complete => break,
             Event::Trap => {
-                println!(
-                    "  the program trapped in {}",
-                    places.current_place(debuggee)
-                );
+                report.trap(&places.current_place(debuggee));
                 event = resume(debuggee)?;
             }
             _ => event = resume(debuggee)?,
         }
     }
-    println!("  end    {}", show(&value));
-    println!("writes: {count}");
+    report.end(&value);
     Ok(())
 }
 
@@ -111,14 +100,13 @@ struct Places {
 }
 
 impl Places {
-    /// Describes where the program is stopped, like `deposit (offset 0x8c)`,
-    /// or `deposit at bank.rs:12 (offset 0x8c)` if the module has debug info.
-    fn current_place(&mut self, debuggee: &Debuggee) -> String {
+    /// Finds where the program is stopped.
+    fn current_place(&mut self, debuggee: &Debuggee) -> Writer {
         self.try_current_place(debuggee)
-            .unwrap_or_else(|| "an unknown place".into())
+            .map_or(Writer::Unknown, Writer::Program)
     }
 
-    fn try_current_place(&mut self, debuggee: &Debuggee) -> Option<String> {
+    fn try_current_place(&mut self, debuggee: &Debuggee) -> Option<Place> {
         let frame = debuggee.exit_frames().into_iter().next()?;
         let func = frame.get_func_index(debuggee).ok()?;
         let pc = frame.get_pc(debuggee).ok()?;
@@ -127,22 +115,10 @@ impl Places {
             let bytes = module.bytecode().unwrap_or_default();
             (FunctionNames::parse(&bytes), SourceLines::parse(&bytes))
         });
-        let line = lines.get(pc).map(|line| format!(" at {line}"));
-        Some(format!(
-            "{}{} (offset {pc:#x})",
-            names.get(func),
-            line.unwrap_or_default()
-        ))
+        Some(Place {
+            function: names.get(func),
+            line: lines.get(pc),
+            offset: pc,
+        })
     }
-}
-
-/// Shows 1, 2, 4 and 8 byte values as whole numbers and others as hex bytes.
-fn show(bytes: &[u8]) -> String {
-    if matches!(bytes.len(), 1 | 2 | 4 | 8) {
-        let mut wide = [0; 8];
-        wide[..bytes.len()].copy_from_slice(bytes);
-        return u64::from_le_bytes(wide).to_string();
-    }
-    let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    hex.join(" ")
 }

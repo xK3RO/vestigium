@@ -61,6 +61,9 @@ Replay it the same way with that address, and each write ends like this:
   #2  105 -> 20  by score::add_bonus at /home/me/vestigium/examples/score.rs:15 (offset 0x667)
 ```
 
+Add `-D arg=json` at the end to get the history as one line of JSON, for other
+programs to read. Each value is a list of bytes.
+
 `./test.sh` checks the examples. It looks for Wasmtime in `~/vestigium-try`,
 or wherever `WASMTIME` points.
 
