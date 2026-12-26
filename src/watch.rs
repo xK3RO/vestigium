@@ -126,10 +126,14 @@ fn step(debuggee: &Debuggee) -> Result<Event, String> {
     EventFuture::finish(future, debuggee).map_err(|e| format!("can't step: {e:?}"))
 }
 
-/// Function names and source lines, read once per module.
+/// Remembers what is slow to find: every question to the debugger waits for
+/// another thread, and a loop writes from the same place many times.
 #[derive(Default)]
 struct Places {
+    /// Function names and source lines, by module.
     modules: HashMap<u64, (FunctionNames, SourceLines)>,
+    /// Places seen before, by instance and bytecode offset.
+    seen: HashMap<(u64, u32), Place>,
 }
 
 impl Places {
@@ -141,17 +145,24 @@ impl Places {
 
     fn try_current_place(&mut self, debuggee: &Debuggee) -> Option<Place> {
         let frame = debuggee.exit_frames().into_iter().next()?;
-        let func = frame.get_func_index(debuggee).ok()?;
         let pc = frame.get_pc(debuggee).ok()?;
-        let module = frame.get_instance(debuggee).ok()?.get_module(debuggee);
+        let instance = frame.get_instance(debuggee).ok()?;
+        let key = (instance.unique_id(), pc);
+        if let Some(place) = self.seen.get(&key) {
+            return Some(place.clone());
+        }
+        let func = frame.get_func_index(debuggee).ok()?;
+        let module = instance.get_module(debuggee);
         let (names, lines) = self.modules.entry(module.unique_id()).or_insert_with(|| {
             let bytes = module.bytecode().unwrap_or_default();
             (FunctionNames::parse(&bytes), SourceLines::parse(&bytes))
         });
-        Some(Place {
+        let place = Place {
             function: names.get(func),
             line: lines.get(pc),
             offset: pc,
-        })
+        };
+        self.seen.insert(key, place.clone());
+        Some(place)
     }
 }

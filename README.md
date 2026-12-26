@@ -70,6 +70,12 @@ It watches the whole variable. To watch one part of it, use a path like
 Add `-D arg=json` at the end to get the history as one line of JSON, for other
 programs to read. Each value is a list of bytes.
 
+A program that writes the value many times takes a while: 20,000 writes took
+about 6 seconds in one test on Linux. Most of that is Wasmtime switching
+between threads. On Linux, putting `taskset -c 0` in front of
+`wasmtime replay` keeps them on one processor core, and the same test took 0.6
+seconds.
+
 ## See the timeline
 
 Save that output to a file, then open `viewer/timeline.html` in a browser and

@@ -3,6 +3,7 @@
 use std::fmt;
 
 /// Where in the program something happened.
+#[derive(Clone)]
 pub struct Place {
     pub function: String,
     /// Like `/home/me/bank.rs:12`. Only known if the module has debug info.
