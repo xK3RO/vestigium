@@ -27,6 +27,7 @@ struct Args {
 
 enum Target {
     Address(u64),
+    /// A name or a path, like `BANK.accounts[2]`.
     Variable(String),
 }
 

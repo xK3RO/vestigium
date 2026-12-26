@@ -22,7 +22,8 @@ Here `clear_note` should never touch the balance, so that is the bug.
 ## What works today
 
 - Memory addresses in the program's first memory
-- Global variables by name, for programs compiled with debug info
+- Global variables by name, and their fields and array items, for programs
+  compiled with debug info
 - Writes by the program, with the function name and bytecode offset
 - Source lines, for programs compiled with debug info (`-g`). Tried with Rust
   and C.
@@ -59,7 +60,8 @@ wasmtime replay -D debugger=target/wasm32-wasip2/release/vestigium.wasm \
   -D inherit-stdout -D arg=SCORE score-trace
 ```
 
-It watches the whole variable, and each write ends like this:
+It watches the whole variable. To watch one part of it, use a path like
+`-D 'arg=SHOP.shelves[1].stock'`, as in `examples/shop.rs`. Each write ends like this:
 
 ```
   #2  105 -> 20  by score::add_bonus at /home/me/vestigium/examples/score.rs:15 (offset 0x667)
@@ -82,7 +84,7 @@ Click a point on the chart to see which write it was. Nothing is uploaded, and
 the page works offline. With more than 500 writes the chart is only a line,
 but the table still lists them all.
 
-`./test.sh` checks the examples. It looks for Wasmtime in `~/vestigium-try`,
+`./test.sh` runs the unit tests and checks the examples. It looks for Wasmtime in `~/vestigium-try`,
 or wherever `WASMTIME` points.
 
 ## How it works

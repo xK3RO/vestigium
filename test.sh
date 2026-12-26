@@ -47,11 +47,14 @@ replay_and_compare() {
 }
 
 cargo build --release || exit 1
+# The unit tests are plain code, so they run on this computer and not in Wasm.
+cargo test --quiet --target "$(rustc --print host-tuple)" || exit 1
 check bank 1024 4
 check edge 0 4
 check late 64 8
 check overrun 65532 4
 check_rust score SCORE
+check_rust shop "SHOP.shelves[1].stock"
 
 # The JSON has to be valid, and hold the same history as the text.
 "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
