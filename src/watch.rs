@@ -1,17 +1,24 @@
 //! Watches a range of memory and prints each change to it.
 
 use crate::bytecodealliance::wasmtime::debuggee::{
-    Debuggee, Event, EventFuture, Memory, ResumptionValue,
+    Debuggee, Event, EventFuture, Memory, Module, ResumptionValue,
 };
 use crate::lines::SourceLines;
 use crate::names::FunctionNames;
 use crate::report::{Place, Report, Writer};
+use crate::variables;
+use crate::{Args, Target};
 use std::collections::HashMap;
 
-pub fn run(debuggee: &Debuggee, addr: u64, len: u64, json: bool) -> Result<(), String> {
-    let Some(memory) = find_memory(debuggee)? else {
+pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
+    let Some((memory, module)) = find_memory(debuggee)? else {
         return Err("the program ended without creating a memory".into());
     };
+    let (addr, size) = match &args.target {
+        Target::Address(addr) => (*addr, None),
+        Target::Variable(name) => variables::find(&module.bytecode().unwrap_or_default(), name)?,
+    };
+    let len = args.len.or(size).unwrap_or(4);
     memory
         .add_watchpoint(debuggee, addr, len)
         .map_err(|e| format!("can't watch address {addr}: {e:?}"))?;
@@ -23,7 +30,7 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64, json: bool) -> Result<(), S
     };
     let mut places = Places::default();
     let mut value = read()?;
-    let mut report = Report::start(json, addr, &value);
+    let mut report = Report::start(args.json, addr, &value);
 
     let mut event = resume(debuggee)?;
     loop {
@@ -69,12 +76,12 @@ pub fn run(debuggee: &Debuggee, addr: u64, len: u64, json: bool) -> Result<(), S
     Ok(())
 }
 
-/// Steps until the program has a memory, and returns the first one.
-fn find_memory(debuggee: &Debuggee) -> Result<Option<Memory>, String> {
+/// Steps until the program has a memory. Returns the first one, and its module.
+fn find_memory(debuggee: &Debuggee) -> Result<Option<(Memory, Module)>, String> {
     loop {
         for instance in debuggee.all_instances() {
             if let Ok(memory) = instance.get_memory(debuggee, 0) {
-                return Ok(Some(memory));
+                return Ok(Some((memory, instance.get_module(debuggee))));
             }
         }
         if matches!(step(debuggee)?, Event::Complete) {

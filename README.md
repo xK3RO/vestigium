@@ -22,6 +22,7 @@ Here `clear_note` should never touch the balance, so that is the bug.
 ## What works today
 
 - Memory addresses in the program's first memory
+- Global variables by name, for programs compiled with debug info
 - Writes by the program, with the function name and bytecode offset
 - Source lines, for programs compiled with debug info (`-g`). Tried with Rust
   and C.
@@ -47,16 +48,18 @@ wasmtime replay -D debugger=target/wasm32-wasip2/release/vestigium.wasm \
 The first `-D arg` is the address. A second one sets the length in bytes,
 which is 4 if you leave it out.
 
-With a Rust program, compile it with `-g` to see source lines. This one prints
-the address to watch:
+With a Rust or C program, compile it with `-g`. Then you can see source lines,
+and give a global variable's name instead of an address:
 
 ```
 rustup target add wasm32-wasip1
 rustc --edition 2024 --target wasm32-wasip1 -g examples/score.rs
 wasmtime run -R path=score-trace -R bundle score.wasm
+wasmtime replay -D debugger=target/wasm32-wasip2/release/vestigium.wasm \
+  -D inherit-stdout -D arg=SCORE score-trace
 ```
 
-Replay it the same way with that address, and each write ends like this:
+It watches the whole variable, and each write ends like this:
 
 ```
   #2  105 -> 20  by score::add_bonus at /home/me/vestigium/examples/score.rs:15 (offset 0x667)

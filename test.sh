@@ -12,21 +12,21 @@ failed=0
 check() {
   name=$1 address=$2 length=$3
   "$wasmtime" run -R path="$traces/$name" -R bundle "examples/$name.wat" > /dev/null 2>&1
-  replay_and_compare
+  replay_and_compare "$address" "$length"
 }
 
-# Like check, but for a Rust program that prints its own address.
+# Like check, but for a variable in a Rust program that prints its own address.
 check_rust() {
-  name=$1 length=$2
+  name=$1 variable=$2
   rustc --edition 2024 --target wasm32-wasip1 -g "$here/examples/$name.rs" \
     -o "$traces/$name.wasm" || exit 1
   address=$("$wasmtime" run -R path="$traces/$name" -R bundle "$traces/$name.wasm")
-  replay_and_compare
+  replay_and_compare "$variable"
 }
 
 replay_and_compare() {
   "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
-    -D arg="$address" -D arg="$length" "$traces/$name" > "$traces/$name.txt" 2>&1
+    -D arg="$1" ${2:+-D arg="$2"} "$traces/$name" > "$traces/$name.txt" 2>&1
   # The random value differs in every recording, so hide it.
   if [ "$name" = late ]; then
     sed -E 's/[0-9]{3,}/RANDOM/g' "$traces/$name.txt" > "$traces/hidden"
@@ -51,7 +51,7 @@ check bank 1024 4
 check edge 0 4
 check late 64 8
 check overrun 65532 4
-check_rust score 4
+check_rust score SCORE
 
 # The JSON has to be valid, and hold the same history as the text.
 "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \

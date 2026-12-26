@@ -3,6 +3,7 @@
 mod lines;
 mod names;
 mod report;
+mod variables;
 mod watch;
 
 wit_bindgen::generate!({
@@ -16,27 +17,45 @@ use bytecodealliance::wasmtime::debuggee::Debuggee;
 struct Vestigium;
 export!(Vestigium);
 
+/// What to watch, from the command line.
+struct Args {
+    target: Target,
+    /// How many bytes. If it is missing, the variable's own size is used, or 4.
+    len: Option<u64>,
+    json: bool,
+}
+
+enum Target {
+    Address(u64),
+    Variable(String),
+}
+
 impl exports::bytecodealliance::wasmtime::debugger::Guest for Vestigium {
     fn debug(debuggee: &Debuggee, args: Vec<String>) {
-        let result =
-            parse_args(&args).and_then(|(addr, len, json)| watch::run(debuggee, addr, len, json));
+        let result = parse_args(&args).and_then(|args| watch::run(debuggee, &args));
         if let Err(message) = result {
             print_debugger_info(&message);
         }
     }
 }
 
-/// Reads `ADDRESS [LENGTH] [json]`. `args[0]` is the plugin's own name.
-fn parse_args(args: &[String]) -> Result<(u64, u64, bool), String> {
-    let addr = args.get(1).ok_or("give an address, like -D arg=1024")?;
+/// Reads `ADDRESS|NAME [LENGTH] [json]`. `args[0]` is the plugin's own name.
+fn parse_args(args: &[String]) -> Result<Args, String> {
+    let target = args
+        .get(1)
+        .ok_or("give an address or a variable, like -D arg=1024")?;
+    let target = if target.starts_with(|c: char| c.is_ascii_digit()) {
+        Target::Address(parse_number(target)?)
+    } else {
+        Target::Variable(target.clone())
+    };
     let json = args.last().is_some_and(|last| last == "json");
     let len = args.get(2).filter(|&len| len != "json");
-    let len = len.map_or("4", String::as_str);
-    let (addr, len) = (parse_number(addr)?, parse_number(len)?);
-    if len == 0 {
+    let len = len.map(|len| parse_number(len)).transpose()?;
+    if len == Some(0) {
         return Err("the length must be at least 1".into());
     }
-    Ok((addr, len, json))
+    Ok(Args { target, len, json })
 }
 
 /// Accepts decimal, or hex starting with 0x.
