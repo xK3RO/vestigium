@@ -1,7 +1,7 @@
 //! Watches a range of memory and prints each change to it.
 
 use crate::bytecodealliance::wasmtime::debuggee::{
-    Debuggee, Event, EventFuture, Memory, Module, ResumptionValue,
+    Debuggee, Event, EventFuture, Memory, Module, ResumptionValue, WatchpointHit,
 };
 use crate::lines::SourceLines;
 use crate::names::FunctionNames;
@@ -28,6 +28,7 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
             .get_bytes(debuggee, addr, len)
             .map_err(|e| format!("can't read address {addr}: {e:?}"))
     };
+    let memory_size = memory.size_bytes(debuggee);
     let mut places = Places::default();
     let mut value = read()?;
     let mut report = Report::start(args.json, addr, &value);
@@ -44,10 +45,16 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
             }
         }
         match event {
-            Event::Watchpoint(_) => {
-                // We stop just before the write, so step over it to see
-                // the new value.
+            Event::Watchpoint(hit) => {
+                // We stop just before the write.
                 let place = places.current_place(debuggee);
+                if let Some(new) = predict(&value, addr, &hit, memory_size) {
+                    report.change(&value, &new, &place);
+                    value = new;
+                    event = resume(debuggee)?;
+                    continue;
+                }
+                // Step over the write to see the new value.
                 event = step(debuggee)?;
                 if matches!(event, Event::Complete) {
                     return Err("the program ended in the middle of a write".into());
@@ -74,6 +81,25 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
     }
     report.end(&value);
     Ok(())
+}
+
+/// Works out the value after a write, which is much faster than stepping over
+/// the write to look. Gives None if the debugger doesn't know the new bytes, or
+/// if the write may not fit in the memory and would trap.
+fn predict(value: &[u8], addr: u64, hit: &WatchpointHit, memory_size: u64) -> Option<Vec<u8>> {
+    let written = hit.value.as_ref()?;
+    if hit.address.checked_add(hit.len)? > memory_size {
+        return None;
+    }
+    let mut new = value.to_vec();
+    for (at, byte) in (hit.address..).zip(written) {
+        // The write can start before the watched bytes, or end after them.
+        let index = at.checked_sub(addr).and_then(|i| usize::try_from(i).ok());
+        if let Some(watched) = index.and_then(|i| new.get_mut(i)) {
+            *watched = *byte;
+        }
+    }
+    Some(new)
 }
 
 /// Steps until the program has a memory. Returns the first one, and its module.

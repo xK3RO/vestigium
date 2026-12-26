@@ -1,0 +1,10 @@
+address 65532, 4 bytes
+  start  0
+  #1  0 -> 4386  by before (offset 0x45)
+  #2  4386 -> 10031394  by middle (offset 0x52)
+  #3  10031394 -> 5596706  by copy (offset 0x62)
+  #4  5596706 -> 5596679  by fill (offset 0x71)
+  #5  5596679 -> 269422093  by wide (offset 0x8d)
+  the program trapped in past_the_end (offset 0x9a)
+  end    269422093
+writes: 5

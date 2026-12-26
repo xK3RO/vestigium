@@ -90,8 +90,10 @@ or wherever `WASMTIME` points.
 ## How it works
 
 Vestigium is a Wasmtime debugger plugin. It sets a watchpoint on the address,
-which stops the program just before each write. It then steps over the write
-and reads the new value. Watchpoints don't see writes by the host, so it also
+which stops the program just before each write. Wasmtime says which bytes will
+be written, so it works out the new value from those. When Wasmtime can't say,
+as with a memory copy, it steps over the write and reads the new value, which
+is slower. Watchpoints don't see writes by the host, so it also
 checks whether the value moved between stops.
 
 ## Earlier work

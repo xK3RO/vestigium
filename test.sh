@@ -53,6 +53,7 @@ check bank 1024 4
 check edge 0 4
 check late 64 8
 check overrun 65532 4
+check partial 65532 4
 check_rust score SCORE
 check_rust shop "SHOP.shelves[1].stock"
 
