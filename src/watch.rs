@@ -5,7 +5,7 @@ use crate::bytecodealliance::wasmtime::debuggee::{
 };
 use crate::lines::SourceLines;
 use crate::names::FunctionNames;
-use crate::report::{Place, Report, Writer};
+use crate::report::{Place, Report, Watched, Writer};
 use crate::variables::{self, Variable};
 use crate::{Args, Target};
 use std::collections::HashMap;
@@ -17,6 +17,7 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
     let found = match &args.target {
         Target::Address(addr) => Variable::at(*addr),
         Target::Variable(name) => variables::find(&module.bytecode().unwrap_or_default(), name)?,
+        Target::Global(_) => unreachable!("globals.rs handles these"),
     };
     let addr = found.addr;
     let len = args.len.or(found.size).unwrap_or(4);
@@ -33,7 +34,7 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
     let memory_size = memory.size_bytes(debuggee);
     let mut places = Places::default();
     let mut value = read()?;
-    let mut report = Report::start(args.json, format, addr, &value);
+    let mut report = Report::start(args.json, format, Watched::Address(addr), &value);
 
     let mut event = resume(debuggee)?;
     loop {
@@ -118,12 +119,12 @@ fn find_memory(debuggee: &Debuggee) -> Result<Option<(Memory, Module)>, String> 
     }
 }
 
-fn resume(debuggee: &Debuggee) -> Result<Event, String> {
+pub fn resume(debuggee: &Debuggee) -> Result<Event, String> {
     let future = debuggee.continue_(ResumptionValue::Normal);
     EventFuture::finish(future, debuggee).map_err(|e| format!("can't continue: {e:?}"))
 }
 
-fn step(debuggee: &Debuggee) -> Result<Event, String> {
+pub fn step(debuggee: &Debuggee) -> Result<Event, String> {
     let future = debuggee.single_step(ResumptionValue::Normal);
     EventFuture::finish(future, debuggee).map_err(|e| format!("can't step: {e:?}"))
 }
@@ -131,7 +132,7 @@ fn step(debuggee: &Debuggee) -> Result<Event, String> {
 /// Remembers what is slow to find: every question to the debugger waits for
 /// another thread, and a loop writes from the same place many times.
 #[derive(Default)]
-struct Places {
+pub struct Places {
     /// Function names and source lines, by module.
     modules: HashMap<u64, (FunctionNames, SourceLines)>,
     /// Places seen before, by instance and bytecode offset.
@@ -140,7 +141,7 @@ struct Places {
 
 impl Places {
     /// Finds where the program is stopped.
-    fn current_place(&mut self, debuggee: &Debuggee) -> Writer {
+    pub fn current_place(&mut self, debuggee: &Debuggee) -> Writer {
         self.try_current_place(debuggee)
             .map_or(Writer::Unknown, Writer::Program)
     }

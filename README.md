@@ -24,6 +24,7 @@ Here `clear_note` should never touch the balance, so that is the bug.
 - Memory addresses in the program's first memory
 - Global variables by name, and their fields and array items, for programs
   compiled with debug info
+- WebAssembly globals, by name or number
 - Writes by the program, with the function name and bytecode offset
 - Source lines, for programs compiled with debug info (`-g`). Tried with Rust
   and C.
@@ -31,7 +32,7 @@ Here `clear_note` should never touch the balance, so that is the bug.
   row show up as one change.
 - A timeline page with a chart and a table, in `viewer/`
 
-Globals and locals don't work yet.
+Locals don't work yet.
 
 ## Run it
 
@@ -66,6 +67,10 @@ It watches the whole variable. To watch one part of it, use a path like
 ```
   #2  105 -> 20  by score::add_bonus at /home/me/vestigium/examples/score.rs:15 (offset 0x667)
 ```
+
+WebAssembly has its own globals too, outside memory. C and Rust programs keep
+their stack pointer in one. Watch those with `global:` and a name or a number,
+like `-D arg=global:__stack_pointer` or `-D arg=global:0`.
 
 Numbers are shown as the variable's type says, so they can be negative or have
 decimals. With an address, whole numbers are never negative. Add `-D arg=signed`
@@ -105,6 +110,10 @@ be written, so it works out the new value from those. When Wasmtime can't say,
 as with a memory copy, it steps over the write and reads the new value, which
 is slower. Watchpoints don't see writes by the host, so it also
 checks whether the value moved between stops.
+
+Globals have no watchpoints. But a module changes one only with a `global.set`
+instruction that names it, so Vestigium finds all of those and puts a
+breakpoint on each.
 
 ## Earlier work
 

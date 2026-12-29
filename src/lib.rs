@@ -1,5 +1,6 @@
 //! Vestigium: a Wasmtime debugger plugin that lists every change to a value.
 
+mod globals;
 mod lines;
 mod names;
 mod report;
@@ -32,18 +33,23 @@ enum Target {
     Address(u64),
     /// A name or a path, like `BANK.accounts[2]`.
     Variable(String),
+    /// A WebAssembly global, by name or number.
+    Global(String),
 }
 
 impl exports::bytecodealliance::wasmtime::debugger::Guest for Vestigium {
     fn debug(debuggee: &Debuggee, args: Vec<String>) {
-        let result = parse_args(&args).and_then(|args| watch::run(debuggee, &args));
+        let result = parse_args(&args).and_then(|args| match &args.target {
+            Target::Global(which) => globals::run(debuggee, which, &args),
+            _ => watch::run(debuggee, &args),
+        });
         if let Err(message) = result {
             print_debugger_info(&message);
         }
     }
 }
 
-/// Reads `ADDRESS|NAME [LENGTH] [signed|float|unsigned] [json]`. `args[0]` is
+/// Reads `ADDRESS|NAME|global:NAME [LENGTH] [signed|float|unsigned] [json]`. `args[0]` is
 /// the plugin's own name.
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let target = args
@@ -51,6 +57,8 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         .ok_or("give an address or a variable, like -D arg=1024")?;
     let target = if target.starts_with(|c: char| c.is_ascii_digit()) {
         Target::Address(parse_number(target)?)
+    } else if let Some(global) = target.strip_prefix("global:") {
+        Target::Global(global.into())
     } else {
         Target::Variable(target.clone())
     };

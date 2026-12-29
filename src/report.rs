@@ -21,6 +21,12 @@ impl fmt::Display for Place {
     }
 }
 
+/// What the history is about.
+pub enum Watched {
+    Address(u64),
+    Global(u32),
+}
+
 pub enum Writer {
     Host,
     Program(Place),
@@ -95,15 +101,19 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn start(json: bool, format: Format, addr: u64, value: &[u8]) -> Self {
+    pub fn start(json: bool, format: Format, watched: Watched, value: &[u8]) -> Self {
+        let (kind, place) = match watched {
+            Watched::Address(addr) => ("address", addr),
+            Watched::Global(index) => ("global", index.into()),
+        };
         let mut line = String::new();
         if json {
-            let kind = format.name();
             line = format!(
-                r#"{{"vestigium":1,"address":{addr},"type":"{kind}","start":{value:?},"events":["#
+                r#"{{"vestigium":1,"{kind}":{place},"type":"{}","start":{value:?},"events":["#,
+                format.name()
             );
         } else {
-            println!("address {addr}, {} bytes", value.len());
+            println!("{kind} {place}, {} bytes", value.len());
             println!("  start  {}", format.show(value));
         }
         let count = 0;
