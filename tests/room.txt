@@ -1,0 +1,7 @@
+address ADDRESS, 4 bytes
+  start  1.5
+  #1  1.5 -> 0.25  by room::cool at examples/room.rs:9 (offset HIDDEN)
+  #2  0.25 -> -2.25  by room::cool at examples/room.rs:9 (offset HIDDEN)
+  #3  -2.25 -> 28.4  by room::set_from_sensor at examples/room.rs:14 (offset HIDDEN)
+  end    28.4
+writes: 3

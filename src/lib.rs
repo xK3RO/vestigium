@@ -13,6 +13,7 @@ wit_bindgen::generate!({
 });
 
 use bytecodealliance::wasmtime::debuggee::Debuggee;
+use report::Format;
 
 struct Vestigium;
 export!(Vestigium);
@@ -22,6 +23,8 @@ struct Args {
     target: Target,
     /// How many bytes. If it is missing, the variable's own size is used, or 4.
     len: Option<u64>,
+    /// How to read the bytes. If it is missing, the variable's type decides.
+    format: Option<Format>,
     json: bool,
 }
 
@@ -40,7 +43,8 @@ impl exports::bytecodealliance::wasmtime::debugger::Guest for Vestigium {
     }
 }
 
-/// Reads `ADDRESS|NAME [LENGTH] [json]`. `args[0]` is the plugin's own name.
+/// Reads `ADDRESS|NAME [LENGTH] [signed|float|unsigned] [json]`. `args[0]` is
+/// the plugin's own name.
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let target = args
         .get(1)
@@ -50,13 +54,25 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     } else {
         Target::Variable(target.clone())
     };
-    let json = args.last().is_some_and(|last| last == "json");
-    let len = args.get(2).filter(|&len| len != "json");
-    let len = len.map(|len| parse_number(len)).transpose()?;
-    if len == Some(0) {
+    let mut parsed = Args {
+        target,
+        len: None,
+        format: None,
+        json: false,
+    };
+    for option in &args[2..] {
+        match option.as_str() {
+            "json" => parsed.json = true,
+            "signed" => parsed.format = Some(Format::Signed),
+            "unsigned" => parsed.format = Some(Format::Unsigned),
+            "float" => parsed.format = Some(Format::Float),
+            len => parsed.len = Some(parse_number(len)?),
+        }
+    }
+    if parsed.len == Some(0) {
         return Err("the length must be at least 1".into());
     }
-    Ok(Args { target, len, json })
+    Ok(parsed)
 }
 
 /// Accepts decimal, or hex starting with 0x.

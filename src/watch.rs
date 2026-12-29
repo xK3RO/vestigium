@@ -6,7 +6,7 @@ use crate::bytecodealliance::wasmtime::debuggee::{
 use crate::lines::SourceLines;
 use crate::names::FunctionNames;
 use crate::report::{Place, Report, Writer};
-use crate::variables;
+use crate::variables::{self, Variable};
 use crate::{Args, Target};
 use std::collections::HashMap;
 
@@ -14,11 +14,13 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
     let Some((memory, module)) = find_memory(debuggee)? else {
         return Err("the program ended without creating a memory".into());
     };
-    let (addr, size) = match &args.target {
-        Target::Address(addr) => (*addr, None),
+    let found = match &args.target {
+        Target::Address(addr) => Variable::at(*addr),
         Target::Variable(name) => variables::find(&module.bytecode().unwrap_or_default(), name)?,
     };
-    let len = args.len.or(size).unwrap_or(4);
+    let addr = found.addr;
+    let len = args.len.or(found.size).unwrap_or(4);
+    let format = args.format.unwrap_or(found.format);
     memory
         .add_watchpoint(debuggee, addr, len)
         .map_err(|e| format!("can't watch address {addr}: {e:?}"))?;
@@ -31,7 +33,7 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
     let memory_size = memory.size_bytes(debuggee);
     let mut places = Places::default();
     let mut value = read()?;
-    let mut report = Report::start(args.json, addr, &value);
+    let mut report = Report::start(args.json, format, addr, &value);
 
     let mut event = resume(debuggee)?;
     loop {

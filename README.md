@@ -67,6 +67,10 @@ It watches the whole variable. To watch one part of it, use a path like
   #2  105 -> 20  by score::add_bonus at /home/me/vestigium/examples/score.rs:15 (offset 0x667)
 ```
 
+Numbers are shown as the variable's type says, so they can be negative or have
+decimals. With an address, whole numbers are never negative. Add `-D arg=signed`
+or `-D arg=float` to change that.
+
 Add `-D arg=json` at the end to get the history as one line of JSON, for other
 programs to read. Each value is a list of bytes.
 

@@ -16,7 +16,19 @@ function toNumber(bytes, type) {
   const wide = bits === 64 ? "Big" : "";
   const names = { unsigned: `get${wide}Uint${bits}`, signed: `get${wide}Int${bits}`, float: `getFloat${bits}` };
   const name = names[type];
-  return name && typeof view[name] === "function" ? view[name](0, true) : null;
+  const number = name && typeof view[name] === "function" ? view[name](0, true) : null;
+  return type === "float" && bits === 32 ? shorten(number) : number;
+}
+
+// JavaScript has no 32-bit floats, so 28.4 would show up as 28.399999618530273.
+function shorten(number) {
+  for (let digits = 1; digits < 9; digits++) {
+    const short = Number(number.toPrecision(digits));
+    if (Math.fround(short) === number) {
+      return short;
+    }
+  }
+  return number;
 }
 
 function toText(bytes, type) {
@@ -113,6 +125,7 @@ async function openFile(event) {
   error.textContent = "";
   try {
     current = findHistory(await event.target.files[0].text());
+    document.getElementById("type").value = current.type ?? "unsigned";
     show();
   } catch (problem) {
     error.textContent = problem.message;

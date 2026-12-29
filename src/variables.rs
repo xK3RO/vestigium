@@ -1,15 +1,35 @@
 //! Finds global variables by name in a module's debug info.
 
 use crate::lines::{Reader, load_dwarf};
+use crate::report::Format;
 use gimli::constants::{
-    DW_AT_byte_size, DW_AT_count, DW_AT_data_member_location, DW_AT_location, DW_AT_name,
-    DW_AT_type, DW_AT_upper_bound, DW_TAG_array_type, DW_TAG_const_type, DW_TAG_member,
-    DW_TAG_typedef, DW_TAG_variable, DW_TAG_volatile_type,
+    DW_AT_byte_size, DW_AT_count, DW_AT_data_member_location, DW_AT_encoding, DW_AT_location,
+    DW_AT_name, DW_AT_type, DW_AT_upper_bound, DW_ATE_float, DW_ATE_signed, DW_ATE_signed_char,
+    DW_TAG_array_type, DW_TAG_const_type, DW_TAG_enumeration_type, DW_TAG_member, DW_TAG_typedef,
+    DW_TAG_variable, DW_TAG_volatile_type,
 };
 use gimli::{AttributeValue, DebuggingInformationEntry, Dwarf, Operation, Unit, UnitOffset};
 
-/// Gives the address and size of what `path` names, like `BANK.accounts[2]`.
-pub fn find(bytecode: &[u8], path: &str) -> Result<(u64, Option<u64>), String> {
+/// Where a value is, and what its type says about it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Variable {
+    pub addr: u64,
+    pub size: Option<u64>,
+    pub format: Format,
+}
+
+impl Variable {
+    pub fn at(addr: u64) -> Self {
+        Self {
+            addr,
+            size: None,
+            format: Format::default(),
+        }
+    }
+}
+
+/// Finds what `path` names, like `BANK.accounts[2]`.
+pub fn find(bytecode: &[u8], path: &str) -> Result<Variable, String> {
     let (name, steps) = parse_path(path)?;
     let (_, dwarf) = load_dwarf(bytecode);
     let mut found = dwarf
@@ -23,7 +43,7 @@ pub fn find(bytecode: &[u8], path: &str) -> Result<(u64, Option<u64>), String> {
             "no global variable is called '{name}'. Was the program compiled with -g?"
         )),
         _ => {
-            let places: Vec<String> = found.iter().map(|(addr, _)| addr.to_string()).collect();
+            let places: Vec<String> = found.iter().map(|v| v.addr.to_string()).collect();
             let places = places.join(", ");
             Err(format!(
                 "several variables are called '{name}', at {places}. Give one of these addresses"
@@ -63,14 +83,12 @@ fn parse_path(path: &str) -> Result<(&str, Vec<Step>), String> {
     Ok((name, steps))
 }
 
-type Found = Vec<(u64, Option<u64>)>;
-
 /// The outer error is broken debug info, the inner one is a step that doesn't exist.
 fn find_all(
     dwarf: &Dwarf<Reader>,
     name: &str,
     steps: &[Step],
-) -> gimli::Result<Result<Found, String>> {
+) -> gimli::Result<Result<Vec<Variable>, String>> {
     let mut found = Vec::new();
     let mut headers = dwarf.units();
     while let Some(header) = headers.next()? {
@@ -86,7 +104,7 @@ fn find_all(
                     .iter()
                     .try_fold(spot, |spot, step| spot.take(dwarf, step))
                 {
-                    Ok(spot) => found.push((spot.addr, spot.size())),
+                    Ok(spot) => found.push(spot.variable()),
                     Err(message) => return Ok(Err(message)),
                 }
             }
@@ -195,6 +213,16 @@ impl<'a> Spot<'a> {
         Ok(self)
     }
 
+    fn variable(&self) -> Variable {
+        let base = self.kind.filter(|_| self.lengths.is_empty());
+        let format = base.and_then(|kind| format_of(self.unit, kind));
+        Variable {
+            addr: self.addr,
+            size: self.size(),
+            format: format.unwrap_or_default(),
+        }
+    }
+
     fn size(&self) -> Option<u64> {
         let mut size = type_size(self.unit, self.kind?)?;
         for length in &self.lengths {
@@ -211,6 +239,22 @@ fn real_type(unit: &Unit<Reader>, kind: UnitOffset) -> Option<UnitOffset> {
         return real_type(unit, type_of(&entry)?);
     }
     Some(kind)
+}
+
+fn format_of(unit: &Unit<Reader>, kind: UnitOffset) -> Option<Format> {
+    let entry = unit.entry(kind).ok()?;
+    if entry.tag() == DW_TAG_enumeration_type {
+        // An enum is stored as a whole number.
+        return format_of(unit, real_type(unit, type_of(&entry)?)?);
+    }
+    let encoding = entry.attr_value(DW_AT_encoding)?;
+    let AttributeValue::Encoding(encoding) = encoding else {
+        return None;
+    };
+    if [DW_ATE_signed, DW_ATE_signed_char].contains(&encoding) {
+        return Some(Format::Signed);
+    }
+    (encoding == DW_ATE_float).then_some(Format::Float)
 }
 
 fn type_size(unit: &Unit<Reader>, kind: UnitOffset) -> Option<u64> {

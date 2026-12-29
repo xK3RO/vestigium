@@ -37,8 +37,57 @@ impl fmt::Display for Writer {
     }
 }
 
+/// How to read the bytes of a value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Format {
+    #[default]
+    Unsigned,
+    Signed,
+    Float,
+}
+
+impl Format {
+    fn name(self) -> &'static str {
+        match self {
+            Format::Unsigned => "unsigned",
+            Format::Signed => "signed",
+            Format::Float => "float",
+        }
+    }
+
+    /// Shows values that are the size of a number as one, and others as hex bytes.
+    fn show(self, bytes: &[u8]) -> String {
+        match (self, bytes) {
+            (Format::Float, &[a, b, c, d]) => f32::from_le_bytes([a, b, c, d]).to_string(),
+            (Format::Float, &[a, b, c, d, e, f, g, h]) => {
+                f64::from_le_bytes([a, b, c, d, e, f, g, h]).to_string()
+            }
+            (Format::Unsigned | Format::Signed, _) if matches!(bytes.len(), 1 | 2 | 4 | 8) => {
+                self.show_whole(bytes)
+            }
+            _ => {
+                let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                hex.join(" ")
+            }
+        }
+    }
+
+    fn show_whole(self, bytes: &[u8]) -> String {
+        let mut wide = [0; 8];
+        wide[..bytes.len()].copy_from_slice(bytes);
+        let number = u64::from_le_bytes(wide);
+        if self == Format::Unsigned {
+            return number.to_string();
+        }
+        // Move the sign to the top bit and back, which copies it downwards.
+        let unused = 64 - 8 * bytes.len();
+        (((number << unused) as i64) >> unused).to_string()
+    }
+}
+
 pub struct Report {
     json: bool,
+    format: Format,
     count: usize,
     /// The start of the JSON line. It is printed at the end, so that the
     /// program's own output can't land in the middle of it.
@@ -46,16 +95,24 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn start(json: bool, addr: u64, value: &[u8]) -> Self {
+    pub fn start(json: bool, format: Format, addr: u64, value: &[u8]) -> Self {
         let mut line = String::new();
         if json {
-            line = format!(r#"{{"vestigium":1,"address":{addr},"start":{value:?},"events":["#);
+            let kind = format.name();
+            line = format!(
+                r#"{{"vestigium":1,"address":{addr},"type":"{kind}","start":{value:?},"events":["#
+            );
         } else {
             println!("address {addr}, {} bytes", value.len());
-            println!("  start  {}", show(value));
+            println!("  start  {}", format.show(value));
         }
         let count = 0;
-        Self { json, count, line }
+        Self {
+            json,
+            format,
+            count,
+            line,
+        }
     }
 
     pub fn change(&mut self, from: &[u8], to: &[u8], writer: &Writer) {
@@ -63,7 +120,7 @@ impl Report {
         if self.json {
             self.add_event(&format!(r#""value":{to:?},{}"#, writer_json(writer)));
         } else {
-            let (count, from, to) = (self.count, show(from), show(to));
+            let (count, from, to) = (self.count, self.format.show(from), self.format.show(to));
             println!("  #{count}  {from} -> {to}  by {writer}");
         }
     }
@@ -80,7 +137,7 @@ impl Report {
         if self.json {
             println!("{}]}}", self.line);
         } else {
-            println!("  end    {}", show(value));
+            println!("  end    {}", self.format.show(value));
             println!("writes: {}", self.count);
         }
     }
@@ -118,13 +175,25 @@ fn quote(text: &str) -> String {
     quoted + "\""
 }
 
-/// Shows 1, 2, 4 and 8 byte values as whole numbers and others as hex bytes.
-fn show(bytes: &[u8]) -> String {
-    if matches!(bytes.len(), 1 | 2 | 4 | 8) {
-        let mut wide = [0; 8];
-        wide[..bytes.len()].copy_from_slice(bytes);
-        return u64::from_le_bytes(wide).to_string();
+#[cfg(test)]
+mod tests {
+    use super::Format::*;
+
+    #[test]
+    fn numbers_keep_their_sign() {
+        assert_eq!(Signed.show(&[0xff]), "-1");
+        assert_eq!(Signed.show(&[0x7f]), "127");
+        assert_eq!(Signed.show(&[0, 0x80]), "-32768");
+        assert_eq!(Signed.show(&(-5i32).to_le_bytes()), "-5");
+        assert_eq!(Signed.show(&i64::MIN.to_le_bytes()), i64::MIN.to_string());
+        assert_eq!(Unsigned.show(&(-1i64).to_le_bytes()), u64::MAX.to_string());
     }
-    let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    hex.join(" ")
+
+    #[test]
+    fn decimals_and_other_sizes() {
+        assert_eq!(Float.show(&0.1f32.to_le_bytes()), "0.1");
+        assert_eq!(Float.show(&(-2.5f64).to_le_bytes()), "-2.5");
+        assert_eq!(Float.show(&[1, 2]), "01 02");
+        assert_eq!(Signed.show(&[1, 2, 255]), "01 02 ff");
+    }
 }

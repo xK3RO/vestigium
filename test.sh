@@ -56,6 +56,7 @@ check overrun 65532 4
 check partial 65532 4
 check_rust score SCORE
 check_rust shop "SHOP.shelves[1].stock"
+check_rust room DEGREES
 
 # The JSON has to be valid, and hold the same history as the text.
 "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
