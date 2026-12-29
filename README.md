@@ -100,7 +100,8 @@ the page works offline. With more than 500 writes the chart is only a line,
 but the table still lists them all.
 
 `./test.sh` runs the unit tests and checks the examples. It looks for Wasmtime in `~/vestigium-try`,
-or wherever `WASMTIME` points.
+or wherever `WASMTIME` points. `node --test tests/*.js` checks how the timeline
+page reads a history, and needs Node.js.
 
 ## How it works
 
