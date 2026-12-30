@@ -4,10 +4,12 @@
 //! function. So this stops at each of those, and where the function starts.
 
 use crate::Args;
-use crate::bytecodealliance::wasmtime::debuggee::{Debuggee, Event, Frame};
+use crate::bytecodealliance::wasmtime::debuggee::{Debuggee, Event, Frame, Instance};
 use crate::globals::{find_in_modules, to_bytes};
 use crate::names::FunctionNames;
 use crate::report::{Format, Report, Watched};
+use crate::source_locals;
+use crate::variables::{self, FrameVariable};
 use crate::watch::{Places, resume};
 use std::collections::HashSet;
 use wasmparser::{KnownCustom, Name, Operator, Parser, Payload};
@@ -27,11 +29,30 @@ struct Local {
     sets: HashSet<u32>,
 }
 
+enum Found {
+    Local(Local),
+    /// A variable from the source code, and its function.
+    Variable(u32, FrameVariable),
+}
+
 pub fn run(debuggee: &Debuggee, wanted: &Wanted, args: &Args) -> Result<(), String> {
     let found = find_in_modules(debuggee, |_, bytecode| find(bytecode, wanted).transpose())?;
-    let (instance, local) =
+    let (instance, found) =
         found.ok_or_else(|| format!("can't find the function '{}'", wanted.function))?;
-    let local = local?;
+    match found? {
+        Found::Local(local) => run_local(debuggee, &instance, &local, args),
+        Found::Variable(function, variable) => {
+            source_locals::run(debuggee, &instance, function, variable, args)
+        }
+    }
+}
+
+fn run_local(
+    debuggee: &Debuggee,
+    instance: &Instance,
+    local: &Local,
+    args: &Args,
+) -> Result<(), String> {
     let module = instance.get_module(debuggee);
     for &pc in local.sets.iter().chain([&local.start]) {
         module
@@ -93,8 +114,7 @@ pub fn run(debuggee: &Debuggee, wanted: &Wanted, args: &Args) -> Result<(), Stri
         }
         event = resume(debuggee)?;
     }
-    let (report, value) =
-        history.ok_or_else(|| format!("the program never called '{}'", wanted.function))?;
+    let (report, value) = history.ok_or("the program never called that function")?;
     report.end(&value);
     Ok(())
 }
@@ -108,7 +128,7 @@ fn read(debuggee: &Debuggee, frame: &Frame, index: u32) -> Result<(Vec<u8>, Form
 }
 
 /// The value that is about to be written.
-fn top_of_stack(debuggee: &Debuggee, frame: &Frame) -> Result<Vec<u8>, String> {
+pub fn top_of_stack(debuggee: &Debuggee, frame: &Frame) -> Result<Vec<u8>, String> {
     let stack = frame
         .get_stack(debuggee)
         .map_err(|e| format!("can't read the stack: {e:?}"))?;
@@ -117,7 +137,7 @@ fn top_of_stack(debuggee: &Debuggee, frame: &Frame) -> Result<Vec<u8>, String> {
 }
 
 /// Gives None if this module doesn't have the function.
-fn find(bytecode: &[u8], wanted: &Wanted) -> Result<Option<Local>, String> {
+fn find(bytecode: &[u8], wanted: &Wanted) -> Result<Option<Found>, String> {
     let names = FunctionNames::parse(bytecode);
     let Some(function) = names.find(&wanted.function)? else {
         return Ok(None);
@@ -126,9 +146,17 @@ fn find(bytecode: &[u8], wanted: &Wanted) -> Result<Option<Local>, String> {
     let named = known.iter().find(|(name, _)| *name == wanted.local);
     let index = named.map(|(_, index)| *index);
     let Some(index) = index.or(wanted.local.parse().ok()) else {
+        let start = function_start(bytecode, function).ok_or("that function is empty")?;
+        let variable = variables::find_in_function(bytecode, start, &wanted.local)?;
+        if let Some(variable) = variable {
+            return Ok(Some(Found::Variable(function, variable)));
+        }
         let known: Vec<&str> = known.iter().map(|(name, _)| name.as_str()).collect();
         return Err(match known[..] {
-            [] => "this function's locals have no names, so use a number".into(),
+            [] => format!(
+                "can't find '{}' in that function. Was the program compiled with -g?",
+                wanted.local
+            ),
             _ => format!(
                 "can't find the local '{}'. The names are: {}",
                 wanted.local,
@@ -136,7 +164,7 @@ fn find(bytecode: &[u8], wanted: &Wanted) -> Result<Option<Local>, String> {
             ),
         });
     };
-    Ok(find_stops(bytecode, function, index))
+    Ok(find_stops(bytecode, function, index).map(Found::Local))
 }
 
 fn local_names(bytecode: &[u8], function: u32) -> Vec<(String, u32)> {
@@ -162,27 +190,52 @@ fn local_names(bytecode: &[u8], function: u32) -> Vec<(String, u32)> {
 
 /// Finds where the function starts, and every instruction that writes the local.
 fn find_stops(bytecode: &[u8], function: u32, index: u32) -> Option<Local> {
+    let start = function_start(bytecode, function)?;
+    let sets = find_instructions(bytecode, function, |operator, _| {
+        writes_local(operator, index)
+    });
+    Some(Local {
+        function,
+        index,
+        start,
+        sets,
+    })
+}
+
+fn function_start(bytecode: &[u8], function: u32) -> Option<u32> {
+    let all = find_instructions(bytecode, function, |_, _| true);
+    all.into_iter().min()
+}
+
+pub fn writes_local(operator: &Operator, index: u32) -> bool {
+    matches!(operator, Operator::LocalSet { local_index } | Operator::LocalTee { local_index }
+        if *local_index == index)
+}
+
+/// Gives the offsets of the instructions that `wanted` picks. It also gets
+/// told whether an instruction is the function's last one.
+pub fn find_instructions(
+    bytecode: &[u8],
+    function: u32,
+    wanted: impl Fn(&Operator, bool) -> bool,
+) -> HashSet<u32> {
     let bodies = Parser::new(0).parse_all(bytecode).flatten();
     let mut bodies = bodies.filter_map(|payload| match payload {
         Payload::CodeSectionEntry(body) => Some(body),
         _ => None,
     });
-    let body = bodies.nth(function as usize)?;
-    let mut start = None;
-    let mut sets = HashSet::new();
-    let operators = body.get_operators_reader().ok()?;
-    for (operator, offset) in operators.into_iter_with_offsets().flatten() {
-        start.get_or_insert(offset as u32);
-        if let Operator::LocalSet { local_index } | Operator::LocalTee { local_index } = operator
-            && local_index == index
-        {
-            sets.insert(offset as u32);
+    let operators = bodies
+        .nth(function as usize)
+        .and_then(|body| body.get_operators_reader().ok());
+    let mut operators = operators
+        .into_iter()
+        .flat_map(|reader| reader.into_iter_with_offsets().flatten())
+        .peekable();
+    let mut found = HashSet::new();
+    while let Some((operator, offset)) = operators.next() {
+        if wanted(&operator, operators.peek().is_none()) {
+            found.insert(offset as u32);
         }
     }
-    Some(Local {
-        function,
-        index,
-        start: start?,
-        sets,
-    })
+    found
 }

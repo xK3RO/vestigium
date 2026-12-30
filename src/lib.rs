@@ -5,6 +5,7 @@ mod lines;
 mod locals;
 mod names;
 mod report;
+mod source_locals;
 mod variables;
 mod watch;
 
@@ -37,7 +38,7 @@ enum Target {
     Variable(String),
     /// A WebAssembly global, by name or number.
     Global(String),
-    /// A local of one function.
+    /// A local of one function, or a variable in its source code.
     Local(Wanted),
 }
 

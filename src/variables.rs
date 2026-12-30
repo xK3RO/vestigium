@@ -1,12 +1,13 @@
-//! Finds global variables by name in a module's debug info.
+//! Finds variables by name in a module's debug info.
 
 use crate::lines::{Reader, load_dwarf};
 use crate::report::Format;
 use gimli::constants::{
-    DW_AT_byte_size, DW_AT_count, DW_AT_data_member_location, DW_AT_encoding, DW_AT_location,
-    DW_AT_name, DW_AT_type, DW_AT_upper_bound, DW_ATE_float, DW_ATE_signed, DW_ATE_signed_char,
-    DW_TAG_array_type, DW_TAG_const_type, DW_TAG_enumeration_type, DW_TAG_member, DW_TAG_typedef,
-    DW_TAG_variable, DW_TAG_volatile_type,
+    DW_AT_byte_size, DW_AT_count, DW_AT_data_member_location, DW_AT_decl_line, DW_AT_encoding,
+    DW_AT_frame_base, DW_AT_location, DW_AT_name, DW_AT_type, DW_AT_upper_bound, DW_ATE_float,
+    DW_ATE_signed, DW_ATE_signed_char, DW_TAG_array_type, DW_TAG_const_type,
+    DW_TAG_enumeration_type, DW_TAG_formal_parameter, DW_TAG_member, DW_TAG_subprogram,
+    DW_TAG_typedef, DW_TAG_variable, DW_TAG_volatile_type,
 };
 use gimli::{AttributeValue, DebuggingInformationEntry, Dwarf, Operation, Unit, UnitOffset};
 
@@ -49,6 +50,142 @@ pub fn find(bytecode: &[u8], path: &str) -> Result<Variable, String> {
                 "several variables are called '{name}', at {places}. Give one of these addresses"
             ))
         }
+    }
+}
+
+/// A variable that every call of its function has a new copy of.
+pub struct FrameVariable {
+    /// `addr` counts from the start of the call's frame.
+    pub at: Variable,
+    /// The WebAssembly local that holds the frame's address.
+    pub base_local: u32,
+}
+
+/// Finds what `path` names in the function that has code at `pc`. Gives None if
+/// there is no variable with that name.
+pub fn find_in_function(
+    bytecode: &[u8],
+    pc: u32,
+    path: &str,
+) -> Result<Option<FrameVariable>, String> {
+    let (name, steps) = parse_path(path)?;
+    // `total@12` is the `total` from line 12
+    let (name, line) = match name.split_once('@') {
+        Some((name, line)) => {
+            let line = line.parse::<u64>();
+            (name, Some(line.map_err(|_| "write a line as NAME@12")?))
+        }
+        None => (name, None),
+    };
+    let (code_start, dwarf) = load_dwarf(bytecode);
+    let pc = u64::from(pc.saturating_sub(code_start));
+    let (base_local, mut found) = dwarf
+        .and_then(|dwarf| find_locals(&dwarf, pc, name, &steps))
+        .map_err(|e| format!("can't read the debug info: {e}"))??;
+    found.retain(|(declared, _)| line.is_none_or(|line| line == *declared));
+    match (&found[..], base_local) {
+        ([], _) => Ok(None),
+        ([(_, Some(at))], Some(base_local)) => Ok(Some(FrameVariable {
+            at: *at,
+            base_local,
+        })),
+        ([_], _) => Err(format!(
+            "'{name}' isn't kept in memory. Try compiling without optimization"
+        )),
+        _ => {
+            let lines: Vec<String> = found.iter().map(|(line, _)| line.to_string()).collect();
+            Err(format!(
+                "the function has several variables called '{name}', on lines {}. Add the line, like {name}@{}",
+                lines.join(", "),
+                lines[0]
+            ))
+        }
+    }
+}
+
+/// The function's frame local, and for each variable its line and its place in
+/// the frame.
+type Locals = (Option<u32>, Vec<(u64, Option<Variable>)>);
+
+fn find_locals(
+    dwarf: &Dwarf<Reader>,
+    pc: u64,
+    name: &str,
+    steps: &[Step],
+) -> gimli::Result<Result<Locals, String>> {
+    let mut headers = dwarf.units();
+    while let Some(header) = headers.next()? {
+        let unit = dwarf.unit(header)?;
+        let Some((function, base_local)) = find_function(dwarf, &unit, pc)? else {
+            continue;
+        };
+        let mut found = Vec::new();
+        let mut entries = unit.entries_at_offset(function)?;
+        entries.next_dfs()?;
+        while let Some(entry) = entries.next_dfs()? {
+            if entry.depth() <= 0 {
+                break;
+            }
+            if ![DW_TAG_variable, DW_TAG_formal_parameter].contains(&entry.tag())
+                || name_of(dwarf, &unit, entry).as_deref() != Some(name)
+                || address(&unit, entry).is_some()
+            {
+                continue;
+            }
+            let line = entry.attr_value(DW_AT_decl_line);
+            let line = line.and_then(|line| line.udata_value()).unwrap_or(0);
+            let place = frame_offset(&unit, entry).map(|start| {
+                let spot = Spot::new(&unit, start, type_of(entry));
+                steps
+                    .iter()
+                    .try_fold(spot, |spot, step| spot.take(dwarf, step))
+            });
+            match place {
+                Some(Ok(spot)) => found.push((line, Some(spot.variable()))),
+                Some(Err(message)) => return Ok(Err(message)),
+                None => found.push((line, None)),
+            }
+        }
+        return Ok(Ok((base_local, found)));
+    }
+    Ok(Ok((None, Vec::new())))
+}
+
+/// Finds the function that has code at `pc`, and its frame local.
+fn find_function(
+    dwarf: &Dwarf<Reader>,
+    unit: &Unit<Reader>,
+    pc: u64,
+) -> gimli::Result<Option<(UnitOffset, Option<u32>)>> {
+    let mut entries = unit.entries();
+    while let Some(entry) = entries.next_dfs()? {
+        if entry.tag() != DW_TAG_subprogram {
+            continue;
+        }
+        let mut ranges = dwarf.die_ranges(unit, entry)?;
+        while let Some(range) = ranges.next()? {
+            if (range.begin..range.end).contains(&pc) {
+                return Ok(Some((entry.offset(), frame_local(unit, entry))));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn frame_local(unit: &Unit<Reader>, entry: &DebuggingInformationEntry<Reader>) -> Option<u32> {
+    let expression = entry.attr_value(DW_AT_frame_base)?.exprloc_value()?;
+    match expression.operations(unit.encoding()).next().ok()?? {
+        Operation::WasmLocal { index } => Some(index),
+        _ => None,
+    }
+}
+
+fn frame_offset(unit: &Unit<Reader>, entry: &DebuggingInformationEntry<Reader>) -> Option<u64> {
+    let expression = entry.attr_value(DW_AT_location)?.exprloc_value()?;
+    let mut operations = expression.operations(unit.encoding());
+    match (operations.next().ok()??, operations.next().ok()?) {
+        (Operation::FrameOffset { offset }, None) => offset.try_into().ok(),
+        _ => None,
     }
 }
 

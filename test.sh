@@ -15,7 +15,7 @@ check() {
   replay_and_compare "$address" "$length"
 }
 
-# Like check, but for a variable in a Rust program that prints its own address.
+# Like check, but for a variable in a Rust program that can print its own address.
 check_rust() {
   name=$1 variable=$2
   rustc --edition 2024 --target wasm32-wasip1 -g "$here/examples/$name.rs" \
@@ -34,7 +34,7 @@ replay_and_compare() {
   fi
   # Addresses, offsets and folders depend on the compiler and the computer.
   if [ -f "examples/$name.rs" ]; then
-    sed -E -e "s|$here/||" -e "s/$address/ADDRESS/" -e 's/offset 0x[0-9a-f]+/offset HIDDEN/' \
+    sed -E -e "s|$here/||" -e "s/${address:-no address}/ADDRESS/" -e 's/^address [0-9]+/address ADDRESS/' -e 's/offset 0x[0-9a-f]+/offset HIDDEN/' \
       "$traces/$name.txt" | grep -v '^ADDRESS$' > "$traces/hidden"
     mv "$traces/hidden" "$traces/$name.txt"
   fi
@@ -59,6 +59,7 @@ check locals local:deep:seen signed
 check_rust score SCORE
 check_rust shop "SHOP.shelves[1].stock"
 check_rust room DEGREES
+check_rust cart local:cart::checkout:total
 
 # The JSON has to be valid, and hold the same history as the text.
 "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \

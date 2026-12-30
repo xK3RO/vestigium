@@ -19,71 +19,115 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
         Target::Variable(name) => variables::find(&module.bytecode().unwrap_or_default(), name)?,
         Target::Global(_) | Target::Local(_) => unreachable!("other files handle these"),
     };
-    let addr = found.addr;
     let len = args.len.or(found.size).unwrap_or(4);
     let format = args.format.unwrap_or(found.format);
-    memory
-        .add_watchpoint(debuggee, addr, len)
-        .map_err(|e| format!("can't watch address {addr}: {e:?}"))?;
-
-    let read = || {
-        memory
-            .get_bytes(debuggee, addr, len)
-            .map_err(|e| format!("can't read address {addr}: {e:?}"))
-    };
-    let memory_size = memory.size_bytes(debuggee);
+    let watch = Watch::start(debuggee, &memory, found.addr, len)?;
     let mut places = Places::default();
-    let mut value = read()?;
-    let mut report = Report::start(args.json, format, Watched::Address(addr), &value);
+    let mut value = watch.read()?;
+    let mut report = Report::start(args.json, format, Watched::Address(found.addr), &value);
 
     let mut event = resume(debuggee)?;
     loop {
-        // Watchpoints only see writes by the program itself. If the value
-        // moved since the last stop, the host wrote it.
         if matches!(event, Event::Watchpoint(_) | Event::Complete) {
-            let now = read()?;
-            if now != value {
-                report.change(&value, &now, &Writer::Host);
-                value = now;
-            }
+            watch.check_host(&mut value, &mut report)?;
         }
-        match event {
-            Event::Watchpoint(hit) => {
-                // We stop just before the write.
-                let place = places.current_place(debuggee);
-                if let Some(new) = predict(&value, addr, &hit, memory_size) {
-                    report.change(&value, &new, &place);
-                    value = new;
-                    event = resume(debuggee)?;
-                    continue;
-                }
-                // Step over the write to see the new value.
-                event = step(debuggee)?;
-                if matches!(event, Event::Complete) {
-                    return Err("the program ended in the middle of a write".into());
-                }
-                if matches!(event, Event::Trap) {
-                    continue;
-                }
-                let now = read()?;
-                report.change(&value, &now, &place);
-                value = now;
-                // The step can stop on the next watched write. If so,
-                // handle that one before moving on.
-                if matches!(event, Event::Breakpoint) {
-                    event = resume(debuggee)?;
-                }
-            }
+        event = match event {
+            Event::Watchpoint(hit) => watch.write(&hit, &mut value, &mut report, &mut places)?,
             Event::Complete => break,
             Event::Trap => {
                 report.trap(&places.current_place(debuggee));
-                event = resume(debuggee)?;
+                resume(debuggee)?
             }
-            _ => event = resume(debuggee)?,
+            _ => resume(debuggee)?,
         }
     }
     report.end(&value);
     Ok(())
+}
+
+/// A watchpoint on some bytes of a memory.
+pub struct Watch<'a> {
+    debuggee: &'a Debuggee,
+    memory: &'a Memory,
+    pub addr: u64,
+    len: u64,
+    memory_size: u64,
+}
+
+impl<'a> Watch<'a> {
+    pub fn start(
+        debuggee: &'a Debuggee,
+        memory: &'a Memory,
+        addr: u64,
+        len: u64,
+    ) -> Result<Self, String> {
+        let watch = Self {
+            debuggee,
+            memory,
+            addr,
+            len,
+            memory_size: memory.size_bytes(debuggee),
+        };
+        watch.watch()?;
+        Ok(watch)
+    }
+
+    pub fn watch(&self) -> Result<(), String> {
+        self.memory
+            .add_watchpoint(self.debuggee, self.addr, self.len)
+            .map_err(|e| format!("can't watch address {}: {e:?}", self.addr))
+    }
+
+    pub fn stop(&self) -> Result<(), String> {
+        self.memory
+            .remove_watchpoint(self.debuggee, self.addr, self.len)
+            .map_err(|e| format!("can't stop watching address {}: {e:?}", self.addr))
+    }
+
+    pub fn read(&self) -> Result<Vec<u8>, String> {
+        self.memory
+            .get_bytes(self.debuggee, self.addr, self.len)
+            .map_err(|e| format!("can't read address {}: {e:?}", self.addr))
+    }
+
+    /// Watchpoints only see writes by the program itself. If the value moved
+    /// since the last stop, the host wrote it.
+    pub fn check_host(&self, value: &mut Vec<u8>, report: &mut Report) -> Result<(), String> {
+        let now = self.read()?;
+        if now != *value {
+            report.change(value, &now, &Writer::Host);
+            *value = now;
+        }
+        Ok(())
+    }
+
+    /// Reports a write that is about to happen, lets the program do it, and
+    /// gives the next event.
+    pub fn write(
+        &self,
+        hit: &WatchpointHit,
+        value: &mut Vec<u8>,
+        report: &mut Report,
+        places: &mut Places,
+    ) -> Result<Event, String> {
+        let place = places.current_place(self.debuggee);
+        if let Some(new) = predict(value, self.addr, hit, self.memory_size) {
+            report.change(value, &new, &place);
+            *value = new;
+            return resume(self.debuggee);
+        }
+        // Step over the write to see the new value.
+        let event = step(self.debuggee)?;
+        if matches!(event, Event::Complete) {
+            return Err("the program ended in the middle of a write".into());
+        }
+        if !matches!(event, Event::Trap) {
+            let now = self.read()?;
+            report.change(value, &now, &place);
+            *value = now;
+        }
+        Ok(event)
+    }
 }
 
 /// Works out the value after a write, which is much faster than stepping over

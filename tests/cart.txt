@@ -1,0 +1,15 @@
+address ADDRESS, 4 bytes
+  start  0
+  #1  0 -> 0  by cart::checkout at examples/cart.rs:10 (offset HIDDEN)
+  #2  0 -> 30  by cart::checkout at examples/cart.rs:12 (offset HIDDEN)
+  #3  30 -> 42  by cart::checkout at examples/cart.rs:12 (offset HIDDEN)
+  a new call starts with 0
+  #4  0 -> 0  by cart::checkout at examples/cart.rs:10 (offset HIDDEN)
+  #5  0 -> 25  by cart::checkout at examples/cart.rs:12 (offset HIDDEN)
+  #6  25 -> 15  by cart::take_discount at examples/cart.rs:5 (offset HIDDEN)
+  back in an earlier call, at 42
+  #7  42 -> 57  by cart::checkout at examples/cart.rs:15 (offset HIDDEN)
+  #8  57 -> 47  by cart::take_discount at examples/cart.rs:5 (offset HIDDEN)
+  #9  47 -> 37  by cart::take_discount at examples/cart.rs:5 (offset HIDDEN)
+  end    37
+writes: 9

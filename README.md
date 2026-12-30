@@ -25,16 +25,15 @@ Here `clear_note` should never touch the balance, so that is the bug.
 - Global variables by name, and their fields and array items, for programs
   compiled with debug info
 - WebAssembly globals, by name or number
-- A function's WebAssembly locals, through all of its calls
+- A function's local variables and arguments, through all of its calls. With
+  optimization, the compiler may not keep them in memory, and then Vestigium says so.
+- A function's WebAssembly locals, by name or number
 - Writes by the program, with the function name and bytecode offset
 - Source lines, for programs compiled with debug info (`-g`). Tried with Rust
   and C.
 - Changes made by the host, such as random bytes. Several host writes in a
   row show up as one change.
 - A timeline page with a chart and a table, in `viewer/`
-
-A local variable from C or Rust source can't be given by its own name yet, because
-the compiler can keep it in a WebAssembly local, in memory, or nowhere.
 
 ## Run it
 
@@ -86,6 +85,24 @@ argument of `score::add_bonus`. The history shows where each call starts:
   a new call starts with 2
 ```
 
+In a C or Rust program compiled with `-g`, use the name of a variable in the
+source. This is `-D arg=local:cart::checkout:total` for `examples/cart.rs`, where
+`checkout` calls itself once:
+
+```
+  #3  30 -> 42  by cart::checkout at /home/me/vestigium/examples/cart.rs:12 (offset 0x618)
+  a new call starts with 0
+  ...
+  back in an earlier call, at 42
+  #7  42 -> 57  by cart::checkout at /home/me/vestigium/examples/cart.rs:15 (offset 0x5f5)
+  #8  57 -> 47  by cart::take_discount at /home/me/vestigium/examples/cart.rs:5 (offset 0x4a4)
+```
+
+It also sees changes made through a reference, like the one in `take_discount`. A
+new call starts with whatever was in that memory before. A call that ends with an
+exception isn't noticed yet. If a function has two
+variables with the same name, add the line, like `total@10`.
+
 Numbers are shown as the variable's type says, so they can be negative or have
 decimals. With an address, whole numbers are never negative. Add `-D arg=signed`
 or `-D arg=float` to change that.
@@ -130,6 +147,11 @@ Globals have no watchpoints. But a module changes one only with a `global.set`
 instruction that names it, so Vestigium finds all of those and puts a
 breakpoint on each. Locals work the same way, with one more breakpoint where the
 function starts. The new value is on top of the stack just before it is written.
+
+A local variable from the source is in memory, but each call has its own copy.
+The debug info says how far it is from the start of the call's frame, and which
+WebAssembly local holds that start. Vestigium moves its watchpoint when a call
+sets that local, and moves it back when the call ends.
 
 ## Earlier work
 
