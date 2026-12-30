@@ -1,0 +1,15 @@
+local 1, 8 bytes
+  start  0
+  #1  0 -> -2  by deep (offset 0x52)
+  a new call starts with 0
+  #2  0 -> -1  by deep (offset 0x52)
+  a new call starts with 0
+  #3  0 -> 0  by deep (offset 0x52)
+  #4  0 -> 100  by deep (offset 0x63)
+  back in an earlier call, at -1
+  #5  -1 -> 100  by deep (offset 0x63)
+  back in an earlier call, at -2
+  #6  -2 -> 100  by deep (offset 0x63)
+  the program trapped in count (offset 0x45)
+  end    100
+writes: 6

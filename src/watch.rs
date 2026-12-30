@@ -17,7 +17,7 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
     let found = match &args.target {
         Target::Address(addr) => Variable::at(*addr),
         Target::Variable(name) => variables::find(&module.bytecode().unwrap_or_default(), name)?,
-        Target::Global(_) => unreachable!("globals.rs handles these"),
+        Target::Global(_) | Target::Local(_) => unreachable!("other files handle these"),
     };
     let addr = found.addr;
     let len = args.len.or(found.size).unwrap_or(4);

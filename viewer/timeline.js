@@ -47,6 +47,9 @@ function listSteps(history) {
 }
 
 function writtenBy(step) {
+  if (step.by === "call" || step.by === "return") {
+    return step.by === "call" ? "a new call starts" : "back in an earlier call";
+  }
   const who = step.by === "program" ? step.function : step.by === "host" ? "the host" : "an unknown place";
   return step.trap ? `the program crashed in ${who}` : who;
 }

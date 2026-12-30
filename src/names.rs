@@ -49,10 +49,35 @@ impl FunctionNames {
         }
     }
 
+    /// Finds one of the module's own functions by its name, or else by its number.
+    pub fn find(&self, which: &str) -> Result<Option<u32>, String> {
+        let mut found: Vec<u32> = self.names.keys().copied().collect();
+        found.retain(|&index| index >= self.imported && self.name(index) == which);
+        found.sort();
+        match found[..] {
+            [index] => Ok(Some(index - self.imported)),
+            [] => {
+                let index = which.parse::<u32>().ok();
+                Ok(index.and_then(|index| index.checked_sub(self.imported)))
+            }
+            _ => Err(format!(
+                "several functions are called '{which}'. Use one of these numbers: {found:?}"
+            )),
+        }
+    }
+
+    /// Turns the debugger's count into the module's own, which includes imports.
+    pub fn index(&self, defined_index: u32) -> u32 {
+        self.imported + defined_index
+    }
+
     /// Names a function by its position among the module's own functions,
     /// which is how the debugger counts them.
     pub fn get(&self, defined_index: u32) -> String {
-        let index = self.imported + defined_index;
+        self.name(self.index(defined_index))
+    }
+
+    fn name(&self, index: u32) -> String {
         match self.names.get(&index) {
             // Rust names are stored in an encoded form. Others stay the same.
             Some(name) => format!("{:#}", demangle(name)),

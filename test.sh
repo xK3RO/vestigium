@@ -55,6 +55,7 @@ check late 64 8
 check overrun 65532 4
 check partial 65532 4
 check globals global:lives signed
+check locals local:deep:seen signed
 check_rust score SCORE
 check_rust shop "SHOP.shelves[1].stock"
 check_rust room DEGREES

@@ -25,6 +25,7 @@ impl fmt::Display for Place {
 pub enum Watched {
     Address(u64),
     Global(u32),
+    Local(u32),
 }
 
 pub enum Writer {
@@ -105,6 +106,7 @@ impl Report {
         let (kind, place) = match watched {
             Watched::Address(addr) => ("address", addr),
             Watched::Global(index) => ("global", index.into()),
+            Watched::Local(index) => ("local", index.into()),
         };
         let mut line = String::new();
         if json {
@@ -132,6 +134,24 @@ impl Report {
         } else {
             let (count, from, to) = (self.count, self.format.show(from), self.format.show(to));
             println!("  #{count}  {from} -> {to}  by {writer}");
+        }
+    }
+
+    /// A local's function was called, so it starts over.
+    pub fn call(&mut self, value: &[u8]) {
+        if self.json {
+            self.add_event(&format!(r#""value":{value:?},"by":"call""#));
+        } else {
+            println!("  a new call starts with {}", self.format.show(value));
+        }
+    }
+
+    /// A call ended, and an earlier one that wasn't finished goes on.
+    pub fn back(&mut self, value: &[u8]) {
+        if self.json {
+            self.add_event(&format!(r#""value":{value:?},"by":"return""#));
+        } else {
+            println!("  back in an earlier call, at {}", self.format.show(value));
         }
     }
 

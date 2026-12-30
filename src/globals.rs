@@ -70,29 +70,17 @@ pub fn run(debuggee: &Debuggee, which: &str, args: &Args) -> Result<(), String> 
     Ok(())
 }
 
-/// Steps until the program starts a module that has this global. A program can
-/// be made of several modules, and they start one after another.
 fn find_global(debuggee: &Debuggee, which: &str) -> Result<(Instance, u32, Global), String> {
-    let mut checked = 0;
-    let mut steps = 0;
     let mut known = Vec::new();
-    while steps < GIVE_UP {
-        for instance in debuggee.all_instances().into_iter().skip(checked) {
-            checked += 1;
-            steps = 0;
-            let bytecode = instance.get_module(debuggee).bytecode();
-            let names = names(&bytecode.unwrap_or_default());
-            if let Some(index) = find_index(&names, which)
-                && let Ok(global) = instance.get_global(debuggee, index)
-            {
-                return Ok((instance, index, global));
-            }
-            known.extend(names.into_iter().map(|(name, _)| name));
-        }
-        if matches!(step(debuggee)?, Event::Complete) {
-            break;
-        }
-        steps += 1;
+    let found = find_in_modules(debuggee, |instance, bytecode| {
+        let names = names(bytecode);
+        let index = find_index(&names, which);
+        known.extend(names.into_iter().map(|(name, _)| name));
+        let global = instance.get_global(debuggee, index?).ok()?;
+        Some((index?, global))
+    })?;
+    if let Some((instance, (index, global))) = found {
+        return Ok((instance, index, global));
     }
     Err(match known[..] {
         [] => format!("can't find the global '{which}'. No global has a name, so use a number"),
@@ -101,6 +89,31 @@ fn find_global(debuggee: &Debuggee, which: &str) -> Result<(Instance, u32, Globa
             known.join(", ")
         ),
     })
+}
+
+/// Steps until the program starts a module where `find` gives something. A
+/// program can be made of several modules, and they start one after another.
+pub fn find_in_modules<T>(
+    debuggee: &Debuggee,
+    mut find: impl FnMut(&Instance, &[u8]) -> Option<T>,
+) -> Result<Option<(Instance, T)>, String> {
+    let mut checked = 0;
+    let mut steps = 0;
+    while steps < GIVE_UP {
+        for instance in debuggee.all_instances().into_iter().skip(checked) {
+            checked += 1;
+            steps = 0;
+            let bytecode = instance.get_module(debuggee).bytecode();
+            if let Some(found) = find(&instance, &bytecode.unwrap_or_default()) {
+                return Ok(Some((instance, found)));
+            }
+        }
+        if matches!(step(debuggee)?, Event::Complete) {
+            break;
+        }
+        steps += 1;
+    }
+    Ok(None)
 }
 
 /// Another instance of the same module has its own globals, so it doesn't count.
@@ -118,7 +131,7 @@ fn read(debuggee: &Debuggee, global: &Global) -> Result<(Vec<u8>, Format), Strin
     to_bytes(&value).ok_or("the global holds a reference, not a number".into())
 }
 
-fn to_bytes(value: &WasmValue) -> Option<(Vec<u8>, Format)> {
+pub fn to_bytes(value: &WasmValue) -> Option<(Vec<u8>, Format)> {
     match value.get_type() {
         WasmType::WasmI32 => Some((value.unwrap_i32().to_le_bytes().into(), Format::Unsigned)),
         WasmType::WasmI64 => Some((value.unwrap_i64().to_le_bytes().into(), Format::Unsigned)),

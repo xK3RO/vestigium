@@ -2,6 +2,7 @@
 
 mod globals;
 mod lines;
+mod locals;
 mod names;
 mod report;
 mod variables;
@@ -14,6 +15,7 @@ wit_bindgen::generate!({
 });
 
 use bytecodealliance::wasmtime::debuggee::Debuggee;
+use locals::Wanted;
 use report::Format;
 
 struct Vestigium;
@@ -35,12 +37,15 @@ enum Target {
     Variable(String),
     /// A WebAssembly global, by name or number.
     Global(String),
+    /// A local of one function.
+    Local(Wanted),
 }
 
 impl exports::bytecodealliance::wasmtime::debugger::Guest for Vestigium {
     fn debug(debuggee: &Debuggee, args: Vec<String>) {
         let result = parse_args(&args).and_then(|args| match &args.target {
             Target::Global(which) => globals::run(debuggee, which, &args),
+            Target::Local(wanted) => locals::run(debuggee, wanted, &args),
             _ => watch::run(debuggee, &args),
         });
         if let Err(message) = result {
@@ -49,7 +54,7 @@ impl exports::bytecodealliance::wasmtime::debugger::Guest for Vestigium {
     }
 }
 
-/// Reads `ADDRESS|NAME|global:NAME [LENGTH] [signed|float|unsigned] [json]`. `args[0]` is
+/// Reads `ADDRESS|NAME|global:NAME|local:FUNCTION:NAME [LENGTH] [signed|float|unsigned] [json]`. `args[0]` is
 /// the plugin's own name.
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let target = args
@@ -59,6 +64,15 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         Target::Address(parse_number(target)?)
     } else if let Some(global) = target.strip_prefix("global:") {
         Target::Global(global.into())
+    } else if let Some(local) = target.strip_prefix("local:") {
+        // Rust names have colons too, so the local comes after the last one.
+        let (function, local) = local
+            .rsplit_once(':')
+            .ok_or("write a local as local:FUNCTION:NAME, or with its number")?;
+        Target::Local(Wanted {
+            function: function.into(),
+            local: local.into(),
+        })
     } else {
         Target::Variable(target.clone())
     };

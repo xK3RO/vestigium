@@ -25,6 +25,7 @@ Here `clear_note` should never touch the balance, so that is the bug.
 - Global variables by name, and their fields and array items, for programs
   compiled with debug info
 - WebAssembly globals, by name or number
+- A function's WebAssembly locals, through all of its calls
 - Writes by the program, with the function name and bytecode offset
 - Source lines, for programs compiled with debug info (`-g`). Tried with Rust
   and C.
@@ -32,7 +33,8 @@ Here `clear_note` should never touch the balance, so that is the bug.
   row show up as one change.
 - A timeline page with a chart and a table, in `viewer/`
 
-Locals don't work yet.
+A local variable from C or Rust source can't be given by its own name yet, because
+the compiler can keep it in a WebAssembly local, in memory, or nowhere.
 
 ## Run it
 
@@ -71,6 +73,18 @@ It watches the whole variable. To watch one part of it, use a path like
 WebAssembly has its own globals too, outside memory. C and Rust programs keep
 their stack pointer in one. Watch those with `global:` and a name or a number,
 like `-D arg=global:__stack_pointer` or `-D arg=global:0`.
+
+Each function also has WebAssembly locals, which hold its arguments and other
+values. Watch one with `local:`, the function, and the local's name or number.
+The arguments come first, so `-D arg=local:score::add_bonus:0` is the first
+argument of `score::add_bonus`. The history shows where each call starts:
+
+```
+  start  3
+  #1  3 -> 2  by count (offset 0x39)
+  #2  2 -> 1  by count (offset 0x39)
+  a new call starts with 2
+```
 
 Numbers are shown as the variable's type says, so they can be negative or have
 decimals. With an address, whole numbers are never negative. Add `-D arg=signed`
@@ -114,7 +128,8 @@ checks whether the value moved between stops.
 
 Globals have no watchpoints. But a module changes one only with a `global.set`
 instruction that names it, so Vestigium finds all of those and puts a
-breakpoint on each.
+breakpoint on each. Locals work the same way, with one more breakpoint where the
+function starts. The new value is on top of the stack just before it is written.
 
 ## Earlier work
 

@@ -44,8 +44,8 @@ test("finds the history below the program's own output", () => {
 });
 
 test("a crash keeps the value from before it", () => {
-  const events = [{ value: [2], by: "program", function: "f" }, { trap: true, by: "program", function: "g" }, { value: [3], by: "host" }];
+  const events = [{ value: [2], by: "program", function: "f" }, { trap: true, by: "program", function: "g" }, { value: [3], by: "host" }, { value: [0], by: "call" }, { value: [3], by: "return" }];
   const steps = viewer.listSteps({ start: [1], events });
-  assert.deepEqual([...steps.map((step) => [step.before[0], step.after[0]])], [[1, 2], [2, 2], [2, 3]]);
-  assert.deepEqual([...steps.map(viewer.writtenBy)], ["f", "the program crashed in g", "the host"]);
+  assert.deepEqual([...steps.map((step) => [step.before[0], step.after[0]])], [[1, 2], [2, 2], [2, 3], [3, 0], [0, 3]]);
+  assert.deepEqual([...steps.map(viewer.writtenBy)], ["f", "the program crashed in g", "the host", "a new call starts", "back in an earlier call"]);
 });
