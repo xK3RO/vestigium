@@ -66,6 +66,12 @@ impl FunctionNames {
         }
     }
 
+    /// The module's own functions that have a name.
+    pub fn all(&self) -> Vec<String> {
+        let own = self.names.keys().filter(|&&index| index >= self.imported);
+        own.map(|&index| self.name(index)).collect()
+    }
+
     /// Turns the debugger's count into the module's own, which includes imports.
     pub fn index(&self, defined_index: u32) -> u32 {
         self.imported + defined_index

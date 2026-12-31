@@ -2,6 +2,7 @@
 
 use crate::lines::{Reader, load_dwarf};
 use crate::report::Format;
+use crate::suggest::did_you_mean;
 use gimli::constants::{
     DW_AT_byte_size, DW_AT_count, DW_AT_data_member_location, DW_AT_decl_line, DW_AT_encoding,
     DW_AT_frame_base, DW_AT_location, DW_AT_name, DW_AT_type, DW_AT_upper_bound, DW_ATE_float,
@@ -33,15 +34,19 @@ impl Variable {
 pub fn find(bytecode: &[u8], path: &str) -> Result<Variable, String> {
     let (name, steps) = parse_path(path)?;
     let (_, dwarf) = load_dwarf(bytecode);
-    let mut found = dwarf
+    let (mut found, names) = dwarf
         .and_then(|dwarf| find_all(&dwarf, name, &steps))
         .map_err(|e| format!("can't read the debug info: {e}"))??;
     found.sort();
     found.dedup();
     match found[..] {
         [variable] => Ok(variable),
-        [] => Err(format!(
+        [] if names.is_empty() => Err(format!(
             "no global variable is called '{name}'. Was the program compiled with -g?"
+        )),
+        [] => Err(format!(
+            "no global variable is called '{name}'.{}",
+            did_you_mean(names, name)
         )),
         _ => {
             let places: Vec<String> = found.iter().map(|v| v.addr.to_string()).collect();
@@ -62,12 +67,12 @@ pub struct FrameVariable {
 }
 
 /// Finds what `path` names in the function that has code at `pc`. Gives None if
-/// there is no variable with that name.
+/// there is no variable with that name, and the names of the function's variables.
 pub fn find_in_function(
     bytecode: &[u8],
     pc: u32,
     path: &str,
-) -> Result<Option<FrameVariable>, String> {
+) -> Result<(Option<FrameVariable>, Vec<String>), String> {
     let (name, steps) = parse_path(path)?;
     // `total@12` is the `total` from line 12
     let (name, line) = match name.split_once('@') {
@@ -79,16 +84,16 @@ pub fn find_in_function(
     };
     let (code_start, dwarf) = load_dwarf(bytecode);
     let pc = u64::from(pc.saturating_sub(code_start));
-    let (base_local, mut found) = dwarf
+    let (base_local, mut found, names) = dwarf
         .and_then(|dwarf| find_locals(&dwarf, pc, name, &steps))
         .map_err(|e| format!("can't read the debug info: {e}"))??;
     found.retain(|(declared, _)| line.is_none_or(|line| line == *declared));
     match (&found[..], base_local) {
-        ([], _) => Ok(None),
-        ([(_, Some(at))], Some(base_local)) => Ok(Some(FrameVariable {
-            at: *at,
-            base_local,
-        })),
+        ([], _) => Ok((None, names)),
+        ([(_, Some(at))], Some(base_local)) => {
+            let at = *at;
+            Ok((Some(FrameVariable { at, base_local }), names))
+        }
         ([_], _) => Err(format!(
             "'{name}' isn't kept in memory. Try compiling without optimization"
         )),
@@ -103,9 +108,9 @@ pub fn find_in_function(
     }
 }
 
-/// The function's frame local, and for each variable its line and its place in
-/// the frame.
-type Locals = (Option<u32>, Vec<(u64, Option<Variable>)>);
+/// The function's frame local, for each variable with the right name its line and
+/// its place in the frame, and the names of all variables.
+type Locals = (Option<u32>, Vec<(u64, Option<Variable>)>, Vec<String>);
 
 fn find_locals(
     dwarf: &Dwarf<Reader>,
@@ -120,6 +125,7 @@ fn find_locals(
             continue;
         };
         let mut found = Vec::new();
+        let mut names = Vec::new();
         let mut entries = unit.entries_at_offset(function)?;
         entries.next_dfs()?;
         while let Some(entry) = entries.next_dfs()? {
@@ -127,9 +133,18 @@ fn find_locals(
                 break;
             }
             if ![DW_TAG_variable, DW_TAG_formal_parameter].contains(&entry.tag())
-                || name_of(dwarf, &unit, entry).as_deref() != Some(name)
                 || address(&unit, entry).is_some()
             {
+                continue;
+            }
+            let Some(this_name) = name_of(dwarf, &unit, entry) else {
+                continue;
+            };
+            let wanted = this_name == name;
+            if !names.contains(&this_name) {
+                names.push(this_name);
+            }
+            if !wanted {
                 continue;
             }
             let line = entry.attr_value(DW_AT_decl_line);
@@ -146,9 +161,9 @@ fn find_locals(
                 None => found.push((line, None)),
             }
         }
-        return Ok(Ok((base_local, found)));
+        return Ok(Ok((base_local, found, names)));
     }
-    Ok(Ok((None, Vec::new())))
+    Ok(Ok((None, Vec::new(), Vec::new())))
 }
 
 /// Finds the function that has code at `pc`, and its frame local.
@@ -220,22 +235,29 @@ fn parse_path(path: &str) -> Result<(&str, Vec<Step>), String> {
     Ok((name, steps))
 }
 
+/// Gives the variables with this name, and the names of all the global variables.
 /// The outer error is broken debug info, the inner one is a step that doesn't exist.
 fn find_all(
     dwarf: &Dwarf<Reader>,
     name: &str,
     steps: &[Step],
-) -> gimli::Result<Result<Vec<Variable>, String>> {
+) -> gimli::Result<Result<(Vec<Variable>, Vec<String>), String>> {
     let mut found = Vec::new();
+    let mut names = Vec::new();
     let mut headers = dwarf.units();
     while let Some(header) = headers.next()? {
         let unit = dwarf.unit(header)?;
         let mut entries = unit.entries();
         while let Some(entry) = entries.next_dfs()? {
             if entry.tag() == DW_TAG_variable
-                && name_of(dwarf, &unit, entry).as_deref() == Some(name)
+                && let Some(this_name) = name_of(dwarf, &unit, entry)
                 && let Some(addr) = address(&unit, entry)
             {
+                let wanted = this_name == name;
+                names.push(this_name);
+                if !wanted {
+                    continue;
+                }
                 let spot = Spot::new(&unit, addr, type_of(entry));
                 match steps
                     .iter()
@@ -247,7 +269,7 @@ fn find_all(
             }
         }
     }
-    Ok(Ok(found))
+    Ok(Ok((found, names)))
 }
 
 fn name_of(

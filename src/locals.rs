@@ -9,6 +9,7 @@ use crate::globals::{find_in_modules, to_bytes};
 use crate::names::FunctionNames;
 use crate::report::{Format, Report, Watched};
 use crate::source_locals;
+use crate::suggest::did_you_mean;
 use crate::variables::{self, FrameVariable};
 use crate::watch::{Places, resume};
 use std::collections::HashSet;
@@ -36,9 +37,16 @@ enum Found {
 }
 
 pub fn run(debuggee: &Debuggee, wanted: &Wanted, args: &Args) -> Result<(), String> {
-    let found = find_in_modules(debuggee, |_, bytecode| find(bytecode, wanted).transpose())?;
-    let (instance, found) =
-        found.ok_or_else(|| format!("can't find the function '{}'", wanted.function))?;
+    let mut functions = Vec::new();
+    let found = find_in_modules(debuggee, |_, bytecode| {
+        functions.extend(FunctionNames::parse(bytecode).all());
+        find(bytecode, wanted).transpose()
+    })?;
+    let (instance, found) = found.ok_or_else(|| {
+        let name = &wanted.function;
+        let suggestion = did_you_mean(functions, name);
+        format!("can't find the function '{name}'.{suggestion}")
+    })?;
     match found? {
         Found::Local(local) => run_local(debuggee, &instance, &local, args),
         Found::Variable(function, variable) => {
@@ -147,12 +155,12 @@ fn find(bytecode: &[u8], wanted: &Wanted) -> Result<Option<Found>, String> {
     let index = named.map(|(_, index)| *index);
     let Some(index) = index.or(wanted.local.parse().ok()) else {
         let start = function_start(bytecode, function).ok_or("that function is empty")?;
-        let variable = variables::find_in_function(bytecode, start, &wanted.local)?;
+        let (variable, mut names) = variables::find_in_function(bytecode, start, &wanted.local)?;
         if let Some(variable) = variable {
             return Ok(Some(Found::Variable(function, variable)));
         }
-        let known: Vec<&str> = known.iter().map(|(name, _)| name.as_str()).collect();
-        return Err(match known[..] {
+        names.extend(known.into_iter().map(|(name, _)| name));
+        return Err(match names[..] {
             [] => format!(
                 "can't find '{}' in that function. Was the program compiled with -g?",
                 wanted.local
@@ -160,7 +168,7 @@ fn find(bytecode: &[u8], wanted: &Wanted) -> Result<Option<Found>, String> {
             _ => format!(
                 "can't find the local '{}'. The names are: {}",
                 wanted.local,
-                known.join(", ")
+                names.join(", ")
             ),
         });
     };

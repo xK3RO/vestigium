@@ -6,6 +6,7 @@ mod locals;
 mod names;
 mod report;
 mod source_locals;
+mod suggest;
 mod variables;
 mod watch;
 

@@ -103,6 +103,8 @@ new call starts with whatever was in that memory before. A call that ends with a
 exception isn't noticed yet. If a function has two
 variables with the same name, add the line, like `total@10`.
 
+If a name isn't found, Vestigium suggests close ones, or lists the function's variables.
+
 Numbers are shown as the variable's type says, so they can be negative or have
 decimals. With an address, whole numbers are never negative. Add `-D arg=signed`
 or `-D arg=float` to change that.

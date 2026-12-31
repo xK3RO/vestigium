@@ -61,6 +61,16 @@ check_rust shop "SHOP.shelves[1].stock"
 check_rust room DEGREES
 check_rust cart local:cart::checkout:total
 
+# A wrong name gets a suggestion.
+"$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
+  -D arg=local:chekout:total "$traces/cart" > "$traces/typo.txt" 2>&1
+if grep -q "Did you mean cart::checkout?" "$traces/typo.txt"; then
+  echo "ok    typo"
+else
+  echo "FAIL  typo"
+  failed=1
+fi
+
 # The JSON has to be valid, and hold the same history as the text.
 "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
   -D arg=0 -D arg=json "$traces/edge" 2> /dev/null > "$traces/edge.json"
