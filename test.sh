@@ -59,6 +59,7 @@ check locals local:deep:seen signed
 check_rust score SCORE
 check_rust shop "SHOP.shelves[1].stock"
 check_rust room DEGREES
+check_rust order "ORDER.Paid.cents"
 check_rust cart local:cart::checkout:total
 
 # A wrong name gets a suggestion.

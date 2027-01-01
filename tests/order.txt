@@ -1,0 +1,7 @@
+address ADDRESS, 4 bytes
+  start  0
+  #1  0 -> 1250  by order::pay at examples/order.rs:21 (offset HIDDEN)
+  #2  1250 -> 30  by order::wait at examples/order.rs:16 (offset HIDDEN)
+  #3  30 -> -1250  by order::pay at examples/order.rs:21 (offset HIDDEN)
+  end    -1250
+writes: 3

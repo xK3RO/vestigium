@@ -8,9 +8,11 @@ use gimli::constants::{
     DW_AT_frame_base, DW_AT_location, DW_AT_name, DW_AT_type, DW_AT_upper_bound, DW_ATE_float,
     DW_ATE_signed, DW_ATE_signed_char, DW_TAG_array_type, DW_TAG_const_type,
     DW_TAG_enumeration_type, DW_TAG_formal_parameter, DW_TAG_member, DW_TAG_subprogram,
-    DW_TAG_typedef, DW_TAG_variable, DW_TAG_volatile_type,
+    DW_TAG_typedef, DW_TAG_variable, DW_TAG_variant, DW_TAG_variant_part, DW_TAG_volatile_type,
 };
-use gimli::{AttributeValue, DebuggingInformationEntry, Dwarf, Operation, Unit, UnitOffset};
+use gimli::{
+    AttributeValue, DebuggingInformationEntry, Dwarf, EntriesTreeNode, Operation, Unit, UnitOffset,
+};
 
 /// Where a value is, and what its type says about it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -338,7 +340,9 @@ impl<'a> Spot<'a> {
             Some(kind) if self.lengths.is_empty() => fields(dwarf, self.unit, kind),
             _ => Vec::new(),
         };
-        if let Some((_, start, kind)) = fields.iter().find(|(field, ..)| field == name) {
+        // Rust calls the first field of a tuple __0, and the source says .0
+        let is_wanted = |field: &str| field == name || field.strip_prefix("__") == Some(name);
+        if let Some((_, start, kind)) = fields.iter().find(|(field, ..)| is_wanted(field)) {
             return Ok(Self::new(self.unit, self.addr + start, *kind));
         }
         let known: Vec<&str> = fields.iter().map(|(field, ..)| field.as_str()).collect();
@@ -466,19 +470,38 @@ fn fields(
     let Ok(root) = tree.root() else {
         return found;
     };
-    let mut members = root.children();
+    add_fields(dwarf, unit, root, &mut found);
+    found
+}
+
+fn add_fields(
+    dwarf: &Dwarf<Reader>,
+    unit: &Unit<Reader>,
+    parent: EntriesTreeNode<Reader>,
+    found: &mut Vec<(String, u64, Option<UnitOffset>)>,
+) {
+    let in_enum = parent.entry().tag() == DW_TAG_variant_part;
+    let mut members = parent.children();
     while let Ok(Some(member)) = members.next() {
         let entry = member.entry();
-        if entry.tag() == DW_TAG_member
-            && let Some(name) = name_of(dwarf, unit, entry)
-        {
+        // A Rust enum with fields has a part with its variants, and each of those
+        // has one field with the variant's name.
+        if [DW_TAG_variant_part, DW_TAG_variant].contains(&entry.tag()) {
+            add_fields(dwarf, unit, member, found);
+            continue;
+        }
+        if entry.tag() != DW_TAG_member {
+            continue;
+        }
+        // The number that says which variant it is has no name.
+        let tag = in_enum.then(|| "tag".to_string());
+        if let Some(name) = name_of(dwarf, unit, entry).or(tag) {
             // A union's fields have no start, because they are all at 0.
             let start = entry.attr_value(DW_AT_data_member_location);
             let start = start.and_then(|start| start.udata_value()).unwrap_or(0);
             found.push((name, start, type_of(entry)));
         }
     }
-    found
 }
 
 #[cfg(test)]

@@ -69,6 +69,11 @@ It watches the whole variable. To watch one part of it, use a path like
   #2  105 -> 20  by score::add_bonus at /home/me/vestigium/examples/score.rs:15 (offset 0x667)
 ```
 
+A Rust enum can hold different fields in each variant. Name the variant first, like
+`ORDER.Paid.cents` or `ORDER.Waiting.0` in `examples/order.rs`. All variants share one place
+in memory, so you also see what the others put there. `ORDER.tag` is the number that says
+which variant it is. For an enum like `Option<&T>` that is the pointer, and 0 means `None`.
+
 WebAssembly has its own globals too, outside memory. C and Rust programs keep
 their stack pointer in one. Watch those with `global:` and a name or a number,
 like `-D arg=global:__stack_pointer` or `-D arg=global:0`.
