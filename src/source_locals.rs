@@ -108,7 +108,7 @@ pub fn run(
                         }
                         None => {
                             let watched = Watched::Address(call.addr);
-                            let report = Report::start(args.json, format, watched, &now);
+                            let report = Report::start(args.output, format, watched, &now);
                             history = Some((report, now));
                         }
                     }

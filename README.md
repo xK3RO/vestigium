@@ -109,6 +109,16 @@ Numbers are shown as the variable's type says, so they can be negative or have
 decimals. With an address, whole numbers are never negative. Add `-D arg=signed`
 or `-D arg=float` to change that.
 
+For a value that changes a lot, add `-D arg=summary`. Instead of every write, it
+shows how often each place wrote the value, and its first and last write:
+
+```
+writes: 4
+  2 by deposit (offset 0x44), #1 to #4
+  1 by withdraw (offset 0x56), #2
+  1 by clear_note (offset 0x63), #3
+```
+
 Add `-D arg=json` at the end to get the history as one line of JSON, for other
 programs to read. Each value is a list of bytes.
 

@@ -24,7 +24,7 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
     let watch = Watch::start(debuggee, &memory, found.addr, len)?;
     let mut places = Places::default();
     let mut value = watch.read()?;
-    let mut report = Report::start(args.json, format, Watched::Address(found.addr), &value);
+    let mut report = Report::start(args.output, format, Watched::Address(found.addr), &value);
 
     let mut event = resume(debuggee)?;
     loop {

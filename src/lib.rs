@@ -18,7 +18,7 @@ wit_bindgen::generate!({
 
 use bytecodealliance::wasmtime::debuggee::Debuggee;
 use locals::Wanted;
-use report::Format;
+use report::{Format, Output};
 
 struct Vestigium;
 export!(Vestigium);
@@ -30,7 +30,7 @@ struct Args {
     len: Option<u64>,
     /// How to read the bytes. If it is missing, the variable's type decides.
     format: Option<Format>,
-    json: bool,
+    output: Output,
 }
 
 enum Target {
@@ -56,8 +56,8 @@ impl exports::bytecodealliance::wasmtime::debugger::Guest for Vestigium {
     }
 }
 
-/// Reads `ADDRESS|NAME|global:NAME|local:FUNCTION:NAME [LENGTH] [signed|float|unsigned] [json]`. `args[0]` is
-/// the plugin's own name.
+/// Reads `ADDRESS|NAME|global:NAME|local:FUNCTION:NAME [LENGTH] [signed|float|unsigned] [json|summary]`.
+/// `args[0]` is the plugin's own name.
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let target = args
         .get(1)
@@ -82,11 +82,12 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         target,
         len: None,
         format: None,
-        json: false,
+        output: Output::History,
     };
     for option in &args[2..] {
         match option.as_str() {
-            "json" => parsed.json = true,
+            "json" => parsed.output = Output::Json,
+            "summary" => parsed.output = Output::Summary,
             "signed" => parsed.format = Some(Format::Signed),
             "unsigned" => parsed.format = Some(Format::Unsigned),
             "float" => parsed.format = Some(Format::Float),

@@ -71,6 +71,16 @@ else
   failed=1
 fi
 
+# A summary counts the writes of each place.
+"$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
+  -D arg=1024 -D arg=summary "$traces/bank" > "$traces/summary.txt" 2>&1
+if diff tests/summary.txt "$traces/summary.txt"; then
+  echo "ok    summary"
+else
+  echo "FAIL  summary"
+  failed=1
+fi
+
 # The JSON has to be valid, and hold the same history as the text.
 "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
   -D arg=0 -D arg=json "$traces/edge" 2> /dev/null > "$traces/edge.json"

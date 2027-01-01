@@ -98,7 +98,10 @@ fn run_local(
                     let first = history.is_none();
                     let (report, value) = history.get_or_insert_with(|| {
                         let watched = Watched::Local(local.index);
-                        (Report::start(args.json, format, watched, &now), now.clone())
+                        (
+                            Report::start(args.output, format, watched, &now),
+                            now.clone(),
+                        )
                     });
                     if pc == local.start {
                         // the first call is already in the report's first line

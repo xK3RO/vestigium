@@ -92,24 +92,34 @@ impl Format {
     }
 }
 
+/// What to print.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Output {
+    History,
+    Json,
+    /// Only how often each place wrote the value.
+    Summary,
+}
+
 pub struct Report {
-    json: bool,
+    output: Output,
     format: Format,
     count: usize,
     /// The start of the JSON line. It is printed at the end, so that the
     /// program's own output can't land in the middle of it.
     line: String,
+    writers: Writers,
 }
 
 impl Report {
-    pub fn start(json: bool, format: Format, watched: Watched, value: &[u8]) -> Self {
+    pub fn start(output: Output, format: Format, watched: Watched, value: &[u8]) -> Self {
         let (kind, place) = match watched {
             Watched::Address(addr) => ("address", addr),
             Watched::Global(index) => ("global", index.into()),
             Watched::Local(index) => ("local", index.into()),
         };
         let mut line = String::new();
-        if json {
+        if output == Output::Json {
             line = format!(
                 r#"{{"vestigium":1,"{kind}":{place},"type":"{}","start":{value:?},"events":["#,
                 format.name()
@@ -120,43 +130,48 @@ impl Report {
         }
         let count = 0;
         Self {
-            json,
+            output,
             format,
             count,
             line,
+            writers: Writers::default(),
         }
     }
 
     pub fn change(&mut self, from: &[u8], to: &[u8], writer: &Writer) {
         self.count += 1;
-        if self.json {
-            self.add_event(&format!(r#""value":{to:?},{}"#, writer_json(writer)));
-        } else {
-            let (count, from, to) = (self.count, self.format.show(from), self.format.show(to));
-            println!("  #{count}  {from} -> {to}  by {writer}");
+        match self.output {
+            Output::Json => {
+                self.add_event(&format!(r#""value":{to:?},{}"#, writer_json(writer)));
+            }
+            Output::History => {
+                let (count, from, to) = (self.count, self.format.show(from), self.format.show(to));
+                println!("  #{count}  {from} -> {to}  by {writer}");
+            }
+            Output::Summary => self.writers.add(writer.to_string(), self.count),
         }
     }
 
     /// A local's function was called, so it starts over.
     pub fn call(&mut self, value: &[u8]) {
-        if self.json {
+        if self.output == Output::Json {
             self.add_event(&format!(r#""value":{value:?},"by":"call""#));
-        } else {
+        } else if self.output == Output::History {
             println!("  a new call starts with {}", self.format.show(value));
         }
     }
 
     /// A call ended, and an earlier one that wasn't finished goes on.
     pub fn back(&mut self, value: &[u8]) {
-        if self.json {
+        if self.output == Output::Json {
             self.add_event(&format!(r#""value":{value:?},"by":"return""#));
-        } else {
+        } else if self.output == Output::History {
             println!("  back in an earlier call, at {}", self.format.show(value));
         }
     }
 
     pub fn trap(&mut self, writer: &Writer) {
-        if self.json {
+        if self.output == Output::Json {
             self.add_event(&format!(r#""trap":true,{}"#, writer_json(writer)));
         } else {
             println!("  the program trapped in {writer}");
@@ -164,11 +179,12 @@ impl Report {
     }
 
     pub fn end(self, value: &[u8]) {
-        if self.json {
+        if self.output == Output::Json {
             println!("{}]}}", self.line);
         } else {
             println!("  end    {}", self.format.show(value));
             println!("writes: {}", self.count);
+            print!("{}", self.writers);
         }
     }
 
@@ -177,6 +193,51 @@ impl Report {
             self.line.push(',');
         }
         self.line.push_str(&format!("{{{fields}}}"));
+    }
+}
+
+/// The places that wrote the value, in the order of their first write.
+#[derive(Default)]
+struct Writers(Vec<Count>);
+
+struct Count {
+    writer: String,
+    writes: usize,
+    first: usize,
+    last: usize,
+}
+
+impl Writers {
+    fn add(&mut self, writer: String, number: usize) {
+        match self.0.iter_mut().find(|count| count.writer == writer) {
+            Some(count) => {
+                count.writes += 1;
+                count.last = number;
+            }
+            None => self.0.push(Count {
+                writer,
+                writes: 1,
+                first: number,
+                last: number,
+            }),
+        }
+    }
+}
+
+impl fmt::Display for Writers {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let mut counts: Vec<&Count> = self.0.iter().collect();
+        counts.sort_by_key(|count| std::cmp::Reverse(count.writes));
+        for count in counts {
+            let (writes, writer, first) = (count.writes, &count.writer, count.first);
+            write!(f, "  {writes} by {writer}, ")?;
+            if writes == 1 {
+                writeln!(f, "#{first}")?;
+            } else {
+                writeln!(f, "#{first} to #{}", count.last)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -208,6 +269,17 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::Format::*;
+    use super::Writers;
+
+    #[test]
+    fn writers_are_counted_and_sorted() {
+        let mut writers = Writers::default();
+        for (number, name) in ["a", "b", "b", "c", "b"].into_iter().enumerate() {
+            writers.add(name.into(), number + 1);
+        }
+        let expected = "  3 by b, #2 to #5\n  1 by a, #1\n  1 by c, #4\n";
+        assert_eq!(writers.to_string(), expected);
+    }
 
     #[test]
     fn numbers_keep_their_sign() {
