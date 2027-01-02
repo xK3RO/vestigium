@@ -31,8 +31,13 @@ function shorten(number) {
   return number;
 }
 
-function toText(bytes, type) {
+// An enum's history has a name for each number, which is written without its sign.
+function toText(bytes, type, names = {}) {
   const number = toNumber(bytes, type);
+  const name = names[toNumber(bytes, "unsigned")];
+  if (name !== undefined) {
+    return `${name} (${number})`;
+  }
   return number === null ? bytes.map((byte) => byte.toString(16).padStart(2, "0")).join(" ") : String(number);
 }
 
@@ -91,12 +96,12 @@ function drawChart(chart, history, steps, type, pick) {
   });
 }
 
-function drawTable(body, steps, type, pick) {
+function drawTable(body, steps, type, names, pick) {
   body.replaceChildren(...steps.map((step, i) => {
     const row = document.createElement("tr");
     row.dataset.step = i;
     row.classList.toggle("trap", Boolean(step.trap));
-    const values = step.trap ? ["", ""] : [toText(step.before, type), toText(step.after, type)];
+    const values = step.trap ? ["", ""] : [step.before, step.after].map((bytes) => toText(bytes, type, names));
     for (const text of [i + 1, ...values, writtenBy(step), step.line ?? ""]) {
       row.insertCell().textContent = text;
     }
@@ -119,7 +124,9 @@ function show() {
     const steps = listSteps(current);
     document.getElementById("history").hidden = false;
     drawChart(document.getElementById("chart"), current, steps, type, pick);
-    drawTable(document.getElementById("rows"), steps, type, pick);
+    // another type was chosen by hand, so show only numbers
+    const names = type === current.type ? current.names : {};
+    drawTable(document.getElementById("rows"), steps, type, names, pick);
   }
 }
 

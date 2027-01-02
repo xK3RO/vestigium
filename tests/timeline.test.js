@@ -37,6 +37,15 @@ test("shows bytes when the size fits no number", () => {
   assert.equal(viewer.toText([16, 0, 0, 0], "hex"), "10 00 00 00");
 });
 
+test("shows the name of an enum value", () => {
+  const names = { 1: "Open", 255: "Broken", "18446744073709551615": "Lost" };
+  assert.equal(viewer.toText([1], "signed", names), "Open (1)");
+  assert.equal(viewer.toText([255], "signed", names), "Broken (-1)");
+  assert.equal(viewer.toText([7], "signed", names), "7");
+  assert.equal(viewer.toText(Array(8).fill(255), "signed", names), "Lost (-1)");
+  assert.equal(viewer.toText([1, 2, 3], "signed", names), "01 02 03");
+});
+
 test("finds the history below the program's own output", () => {
   const saved = fs.readFileSync(path.join(__dirname, "edge.json"), "utf8");
   assert.equal(viewer.findHistory(`hello\n{"not": "it"}\n${saved}`).vestigium, 1);
