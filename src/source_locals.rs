@@ -61,7 +61,7 @@ pub fn run(
             .map_err(|e| format!("can't stop at offset {pc:#x}: {e:?}"))?;
     }
     let len = args.len.or(variable.at.size).unwrap_or(4);
-    let format = args.format.unwrap_or(variable.at.format);
+    let style = args.style(variable.at.style);
 
     // Another instance of the same module can stop here too, but doesn't count.
     let stopped_at = || -> Option<(Frame, u32)> {
@@ -108,7 +108,7 @@ pub fn run(
                         }
                         None => {
                             let watched = Watched::Address(call.addr);
-                            let report = Report::start(args.output, format, watched, &now);
+                            let report = Report::start(args.output, style.clone(), watched, &now);
                             history = Some((report, now));
                         }
                     }

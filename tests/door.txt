@@ -1,0 +1,7 @@
+address ADDRESS, 1 bytes
+  start  Closed (0)
+  #1  Closed (0) -> Locked (2)  by door::lock at examples/door.rs:18 (offset HIDDEN)
+  #2  Locked (2) -> Open (1)  by door::push at examples/door.rs:24 (offset HIDDEN)
+  #3  Open (1) -> Broken (-1)  by door::kick at examples/door.rs:29 (offset HIDDEN)
+  end    Broken (-1)
+writes: 3

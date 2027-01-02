@@ -20,11 +20,11 @@ pub fn run(debuggee: &Debuggee, args: &Args) -> Result<(), String> {
         Target::Global(_) | Target::Local(_) => unreachable!("other files handle these"),
     };
     let len = args.len.or(found.size).unwrap_or(4);
-    let format = args.format.unwrap_or(found.format);
+    let style = args.style(found.style);
     let watch = Watch::start(debuggee, &memory, found.addr, len)?;
     let mut places = Places::default();
     let mut value = watch.read()?;
-    let mut report = Report::start(args.output, format, Watched::Address(found.addr), &value);
+    let mut report = Report::start(args.output, style, Watched::Address(found.addr), &value);
 
     let mut event = resume(debuggee)?;
     loop {

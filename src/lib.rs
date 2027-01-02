@@ -18,7 +18,7 @@ wit_bindgen::generate!({
 
 use bytecodealliance::wasmtime::debuggee::Debuggee;
 use locals::Wanted;
-use report::{Format, Output};
+use report::{Format, Output, Style};
 
 struct Vestigium;
 export!(Vestigium);
@@ -31,6 +31,13 @@ struct Args {
     /// How to read the bytes. If it is missing, the variable's type decides.
     format: Option<Format>,
     output: Output,
+}
+
+impl Args {
+    /// A format from the command line wins over what the variable's type says.
+    fn style(&self, found: impl Into<Style>) -> Style {
+        self.format.map_or_else(|| found.into(), Style::from)
+    }
 }
 
 enum Target {

@@ -60,7 +60,18 @@ check_rust score SCORE
 check_rust shop "SHOP.shelves[1].stock"
 check_rust room DEGREES
 check_rust order "ORDER.Paid.cents"
+check_rust door DOOR
 check_rust cart local:cart::checkout:total
+
+# The number that says which variant an enum is has names too.
+"$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \
+  -D arg=ORDER.tag "$traces/order" > "$traces/tag.txt" 2>&1
+if grep -q "#2  Paid (2) -> Waiting (1)  by order::wait" "$traces/tag.txt"; then
+  echo "ok    tag"
+else
+  echo "FAIL  tag"
+  failed=1
+fi
 
 # A wrong name gets a suggestion.
 "$wasmtime" replay -D debugger="$plugin" -D inherit-stdout \

@@ -28,8 +28,8 @@ pub fn run(debuggee: &Debuggee, which: &str, args: &Args) -> Result<(), String> 
 
     let mut places = Places::default();
     let (mut value, format) = read(debuggee, &global)?;
-    let format = args.format.unwrap_or(format);
-    let mut report = Report::start(args.output, format, Watched::Global(index), &value);
+    let style = args.style(format);
+    let mut report = Report::start(args.output, style, Watched::Global(index), &value);
 
     let at_set = || is_at_set(debuggee, &instance, &sets).unwrap_or(false);
     // The module may already be stopped at its first write.

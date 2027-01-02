@@ -93,13 +93,12 @@ fn run_local(
             Event::Breakpoint => {
                 if let Some(frame) = stopped_in() {
                     let (now, format) = read(debuggee, &frame, local.index)?;
-                    let format = args.format.unwrap_or(format);
                     let pc = frame.get_pc(debuggee).unwrap_or_default();
                     let first = history.is_none();
                     let (report, value) = history.get_or_insert_with(|| {
                         let watched = Watched::Local(local.index);
                         (
-                            Report::start(args.output, format, watched, &now),
+                            Report::start(args.output, args.style(format), watched, &now),
                             now.clone(),
                         )
                     });

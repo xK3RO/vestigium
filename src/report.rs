@@ -80,9 +80,7 @@ impl Format {
     }
 
     fn show_whole(self, bytes: &[u8]) -> String {
-        let mut wide = [0; 8];
-        wide[..bytes.len()].copy_from_slice(bytes);
-        let number = u64::from_le_bytes(wide);
+        let number = whole_number(bytes).unwrap_or_default();
         if self == Format::Unsigned {
             return number.to_string();
         }
@@ -90,6 +88,63 @@ impl Format {
         let unused = 64 - 8 * bytes.len();
         (((number << unused) as i64) >> unused).to_string()
     }
+}
+
+/// How to show a value, with the names that an enum gives its numbers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Style {
+    pub format: Format,
+    pub names: Vec<(u64, String)>,
+}
+
+impl From<Format> for Style {
+    fn from(format: Format) -> Self {
+        let names = Vec::new();
+        Self { format, names }
+    }
+}
+
+impl Style {
+    fn show(&self, bytes: &[u8]) -> String {
+        let number = self.format.show(bytes);
+        match self.name_of(bytes) {
+            Some(name) => format!("{name} ({number})"),
+            None => number,
+        }
+    }
+
+    fn name_of(&self, bytes: &[u8]) -> Option<&str> {
+        let number = Some(whole_number(bytes)?);
+        // A negative number has more bytes here than in memory.
+        let named = self
+            .names
+            .iter()
+            .find(|(named, _)| whole_number(&named.to_le_bytes()[..bytes.len()]) == number);
+        named.map(|(_, name)| name.as_str())
+    }
+
+    /// The names for a value of this many bytes, by the number without its sign.
+    fn names_json(&self, len: usize) -> String {
+        if self.names.is_empty() || len > 8 {
+            return String::new();
+        }
+        let names: Vec<String> = self
+            .names
+            .iter()
+            .filter_map(|(number, name)| {
+                let number = whole_number(&number.to_le_bytes()[..len])?;
+                Some(format!(r#""{number}":{}"#, quote(name)))
+            })
+            .collect();
+        format!(r#""names":{{{}}},"#, names.join(","))
+    }
+}
+
+/// Reads up to 8 bytes as a number that is never negative.
+fn whole_number(bytes: &[u8]) -> Option<u64> {
+    let mut wide = [0; 8];
+    wide.get_mut(..bytes.len())?.copy_from_slice(bytes);
+    Some(u64::from_le_bytes(wide))
 }
 
 /// What to print.
@@ -103,7 +158,7 @@ pub enum Output {
 
 pub struct Report {
     output: Output,
-    format: Format,
+    style: Style,
     count: usize,
     /// The start of the JSON line. It is printed at the end, so that the
     /// program's own output can't land in the middle of it.
@@ -112,7 +167,7 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn start(output: Output, format: Format, watched: Watched, value: &[u8]) -> Self {
+    pub fn start(output: Output, style: Style, watched: Watched, value: &[u8]) -> Self {
         let (kind, place) = match watched {
             Watched::Address(addr) => ("address", addr),
             Watched::Global(index) => ("global", index.into()),
@@ -121,17 +176,18 @@ impl Report {
         let mut line = String::new();
         if output == Output::Json {
             line = format!(
-                r#"{{"vestigium":1,"{kind}":{place},"type":"{}","start":{value:?},"events":["#,
-                format.name()
+                r#"{{"vestigium":1,"{kind}":{place},"type":"{}",{}"start":{value:?},"events":["#,
+                style.format.name(),
+                style.names_json(value.len())
             );
         } else {
             println!("{kind} {place}, {} bytes", value.len());
-            println!("  start  {}", format.show(value));
+            println!("  start  {}", style.show(value));
         }
         let count = 0;
         Self {
             output,
-            format,
+            style,
             count,
             line,
             writers: Writers::default(),
@@ -145,7 +201,7 @@ impl Report {
                 self.add_event(&format!(r#""value":{to:?},{}"#, writer_json(writer)));
             }
             Output::History => {
-                let (count, from, to) = (self.count, self.format.show(from), self.format.show(to));
+                let (count, from, to) = (self.count, self.style.show(from), self.style.show(to));
                 println!("  #{count}  {from} -> {to}  by {writer}");
             }
             Output::Summary => self.writers.add(writer.to_string(), self.count),
@@ -157,7 +213,7 @@ impl Report {
         if self.output == Output::Json {
             self.add_event(&format!(r#""value":{value:?},"by":"call""#));
         } else if self.output == Output::History {
-            println!("  a new call starts with {}", self.format.show(value));
+            println!("  a new call starts with {}", self.style.show(value));
         }
     }
 
@@ -166,7 +222,7 @@ impl Report {
         if self.output == Output::Json {
             self.add_event(&format!(r#""value":{value:?},"by":"return""#));
         } else if self.output == Output::History {
-            println!("  back in an earlier call, at {}", self.format.show(value));
+            println!("  back in an earlier call, at {}", self.style.show(value));
         }
     }
 
@@ -182,7 +238,7 @@ impl Report {
         if self.output == Output::Json {
             println!("{}]}}", self.line);
         } else {
-            println!("  end    {}", self.format.show(value));
+            println!("  end    {}", self.style.show(value));
             println!("writes: {}", self.count);
             print!("{}", self.writers);
         }
@@ -269,7 +325,24 @@ fn quote(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::Format::*;
-    use super::Writers;
+    use super::{Style, Writers};
+
+    #[test]
+    fn enum_values_have_names() {
+        let names = vec![(1, "Ready".into()), (-2i64 as u64, "Lost".into())];
+        let style = Style {
+            format: Signed,
+            names,
+        };
+        assert_eq!(style.show(&1i32.to_le_bytes()), "Ready (1)");
+        assert_eq!(style.show(&(-2i16).to_le_bytes()), "Lost (-2)");
+        assert_eq!(style.show(&[7]), "7");
+        assert_eq!(
+            style.names_json(1),
+            r#""names":{"1":"Ready","254":"Lost"},"#
+        );
+        assert_eq!(style.show(&[1; 9]), "01 01 01 01 01 01 01 01 01");
+    }
 
     #[test]
     fn writers_are_counted_and_sorted() {

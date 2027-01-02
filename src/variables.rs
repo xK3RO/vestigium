@@ -1,25 +1,26 @@
 //! Finds variables by name in a module's debug info.
 
 use crate::lines::{Reader, load_dwarf};
-use crate::report::Format;
+use crate::report::{Format, Style};
 use crate::suggest::did_you_mean;
 use gimli::constants::{
-    DW_AT_byte_size, DW_AT_count, DW_AT_data_member_location, DW_AT_decl_line, DW_AT_encoding,
-    DW_AT_frame_base, DW_AT_location, DW_AT_name, DW_AT_type, DW_AT_upper_bound, DW_ATE_float,
-    DW_ATE_signed, DW_ATE_signed_char, DW_TAG_array_type, DW_TAG_const_type,
-    DW_TAG_enumeration_type, DW_TAG_formal_parameter, DW_TAG_member, DW_TAG_subprogram,
-    DW_TAG_typedef, DW_TAG_variable, DW_TAG_variant, DW_TAG_variant_part, DW_TAG_volatile_type,
+    DW_AT_byte_size, DW_AT_const_value, DW_AT_count, DW_AT_data_member_location, DW_AT_decl_line,
+    DW_AT_discr_value, DW_AT_encoding, DW_AT_frame_base, DW_AT_location, DW_AT_name, DW_AT_type,
+    DW_AT_upper_bound, DW_ATE_float, DW_ATE_signed, DW_ATE_signed_char, DW_TAG_array_type,
+    DW_TAG_const_type, DW_TAG_enumeration_type, DW_TAG_enumerator, DW_TAG_formal_parameter,
+    DW_TAG_member, DW_TAG_subprogram, DW_TAG_typedef, DW_TAG_variable, DW_TAG_variant,
+    DW_TAG_variant_part, DW_TAG_volatile_type,
 };
 use gimli::{
     AttributeValue, DebuggingInformationEntry, Dwarf, EntriesTreeNode, Operation, Unit, UnitOffset,
 };
 
 /// Where a value is, and what its type says about it.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Variable {
     pub addr: u64,
     pub size: Option<u64>,
-    pub format: Format,
+    pub style: Style,
 }
 
 impl Variable {
@@ -27,7 +28,7 @@ impl Variable {
         Self {
             addr,
             size: None,
-            format: Format::default(),
+            style: Style::default(),
         }
     }
 }
@@ -42,7 +43,7 @@ pub fn find(bytecode: &[u8], path: &str) -> Result<Variable, String> {
     found.sort();
     found.dedup();
     match found[..] {
-        [variable] => Ok(variable),
+        [_] => Ok(found.remove(0)),
         [] if names.is_empty() => Err(format!(
             "no global variable is called '{name}'. Was the program compiled with -g?"
         )),
@@ -93,7 +94,7 @@ pub fn find_in_function(
     match (&found[..], base_local) {
         ([], _) => Ok((None, names)),
         ([(_, Some(at))], Some(base_local)) => {
-            let at = *at;
+            let at = at.clone();
             Ok((Some(FrameVariable { at, base_local }), names))
         }
         ([_], _) => Err(format!(
@@ -158,7 +159,7 @@ fn find_locals(
                     .try_fold(spot, |spot, step| spot.take(dwarf, step))
             });
             match place {
-                Some(Ok(spot)) => found.push((line, Some(spot.variable()))),
+                Some(Ok(spot)) => found.push((line, Some(spot.variable(dwarf)))),
                 Some(Err(message)) => return Ok(Err(message)),
                 None => found.push((line, None)),
             }
@@ -265,7 +266,7 @@ fn find_all(
                     .iter()
                     .try_fold(spot, |spot, step| spot.take(dwarf, step))
                 {
-                    Ok(spot) => found.push(spot.variable()),
+                    Ok(spot) => found.push(spot.variable(dwarf)),
                     Err(message) => return Ok(Err(message)),
                 }
             }
@@ -310,6 +311,8 @@ struct Spot<'a> {
     kind: Option<UnitOffset>,
     /// The lengths of an array's dimensions, outermost first.
     lengths: Vec<u64>,
+    /// What the numbers mean, for the one that says which variant an enum is.
+    names: Vec<(u64, String)>,
 }
 
 impl<'a> Spot<'a> {
@@ -325,6 +328,7 @@ impl<'a> Spot<'a> {
             addr,
             kind,
             lengths,
+            names: Vec::new(),
         }
     }
 
@@ -342,10 +346,12 @@ impl<'a> Spot<'a> {
         };
         // Rust calls the first field of a tuple __0, and the source says .0
         let is_wanted = |field: &str| field == name || field.strip_prefix("__") == Some(name);
-        if let Some((_, start, kind)) = fields.iter().find(|(field, ..)| is_wanted(field)) {
-            return Ok(Self::new(self.unit, self.addr + start, *kind));
+        if let Some(field) = fields.iter().find(|field| is_wanted(&field.name)) {
+            let mut spot = Self::new(self.unit, self.addr + field.start, field.kind);
+            spot.names = field.values.clone();
+            return Ok(spot);
         }
-        let known: Vec<&str> = fields.iter().map(|(field, ..)| field.as_str()).collect();
+        let known: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
         Err(match known[..] {
             [] => format!("there is no field '{name}', because that isn't a struct"),
             _ => format!(
@@ -376,13 +382,20 @@ impl<'a> Spot<'a> {
         Ok(self)
     }
 
-    fn variable(&self) -> Variable {
+    fn variable(&self, dwarf: &Dwarf<Reader>) -> Variable {
         let base = self.kind.filter(|_| self.lengths.is_empty());
         let format = base.and_then(|kind| format_of(self.unit, kind));
+        let mut names = self.names.clone();
+        if let Some(kind) = base.filter(|_| names.is_empty()) {
+            names = enumerators(dwarf, self.unit, kind);
+        }
         Variable {
             addr: self.addr,
             size: self.size(),
-            format: format.unwrap_or_default(),
+            style: Style {
+                format: format.unwrap_or_default(),
+                names,
+            },
         }
     }
 
@@ -428,6 +441,7 @@ fn type_size(unit: &Unit<Reader>, kind: UnitOffset) -> Option<u64> {
             addr: 0,
             kind,
             lengths,
+            names: Vec::new(),
         }
         .size();
     }
@@ -457,12 +471,47 @@ fn array_parts(unit: &Unit<Reader>, array: UnitOffset) -> Option<(UnitOffset, Ve
     Some((item, lengths))
 }
 
-/// The name, start and type of each field of a struct or union.
-fn fields(
-    dwarf: &Dwarf<Reader>,
-    unit: &Unit<Reader>,
-    kind: UnitOffset,
-) -> Vec<(String, u64, Option<UnitOffset>)> {
+/// The numbers and names in a plain enum.
+fn enumerators(dwarf: &Dwarf<Reader>, unit: &Unit<Reader>, kind: UnitOffset) -> Vec<(u64, String)> {
+    let mut found = Vec::new();
+    let Ok(mut tree) = unit.entries_tree(Some(kind)) else {
+        return found;
+    };
+    let Ok(root) = tree.root() else {
+        return found;
+    };
+    let mut children = root.children();
+    while let Ok(Some(child)) = children.next() {
+        let entry = child.entry();
+        if entry.tag() == DW_TAG_enumerator
+            && let Some(value) = number(entry.attr_value(DW_AT_const_value))
+            && let Some(name) = name_of(dwarf, unit, entry)
+        {
+            found.push((value, name));
+        }
+    }
+    found
+}
+
+/// Reads a whole number. A negative one becomes very large, as it is in memory.
+fn number(value: Option<AttributeValue<Reader>>) -> Option<u64> {
+    let value = value?;
+    value
+        .udata_value()
+        .or_else(|| value.sdata_value().map(|value| value as u64))
+}
+
+/// A field of a struct, union or enum.
+struct Field {
+    name: String,
+    start: u64,
+    kind: Option<UnitOffset>,
+    /// Only for an enum's tag: the variant that each number stands for.
+    values: Vec<(u64, String)>,
+}
+
+/// The fields of a struct or union.
+fn fields(dwarf: &Dwarf<Reader>, unit: &Unit<Reader>, kind: UnitOffset) -> Vec<Field> {
     let mut found = Vec::new();
     let Ok(mut tree) = unit.entries_tree(Some(kind)) else {
         return found;
@@ -478,8 +527,9 @@ fn add_fields(
     dwarf: &Dwarf<Reader>,
     unit: &Unit<Reader>,
     parent: EntriesTreeNode<Reader>,
-    found: &mut Vec<(String, u64, Option<UnitOffset>)>,
+    found: &mut Vec<Field>,
 ) {
+    let mut values = Vec::new();
     let in_enum = parent.entry().tag() == DW_TAG_variant_part;
     let mut members = parent.children();
     while let Ok(Some(member)) = members.next() {
@@ -487,7 +537,13 @@ fn add_fields(
         // A Rust enum with fields has a part with its variants, and each of those
         // has one field with the variant's name.
         if [DW_TAG_variant_part, DW_TAG_variant].contains(&entry.tag()) {
+            let value = number(entry.attr_value(DW_AT_discr_value));
+            let first = found.len();
             add_fields(dwarf, unit, member, found);
+            if let (Some(value), Some(variant)) = (value, found.get(first)) {
+                let variant = variant.name.clone();
+                values.push((value, variant));
+            }
             continue;
         }
         if entry.tag() != DW_TAG_member {
@@ -499,8 +555,17 @@ fn add_fields(
             // A union's fields have no start, because they are all at 0.
             let start = entry.attr_value(DW_AT_data_member_location);
             let start = start.and_then(|start| start.udata_value()).unwrap_or(0);
-            found.push((name, start, type_of(entry)));
+            found.push(Field {
+                name,
+                start,
+                kind: type_of(entry),
+                values: Vec::new(),
+            });
         }
+    }
+    // The tag comes before the variants that give its numbers a name.
+    if in_enum && let Some(tag) = found.iter_mut().find(|field| field.name == "tag") {
+        tag.values = values;
     }
 }
 

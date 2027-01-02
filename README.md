@@ -72,7 +72,7 @@ It watches the whole variable. To watch one part of it, use a path like
 A Rust enum can hold different fields in each variant. Name the variant first, like
 `ORDER.Paid.cents` or `ORDER.Waiting.0` in `examples/order.rs`. All variants share one place
 in memory, so you also see what the others put there. `ORDER.tag` is the number that says
-which variant it is. For an enum like `Option<&T>` that is the pointer, and 0 means `None`.
+which variant it is, and its name. For an enum like `Option<&T>` that is the pointer, and 0 means `None`.
 
 WebAssembly has its own globals too, outside memory. C and Rust programs keep
 their stack pointer in one. Watch those with `global:` and a name or a number,
@@ -110,6 +110,12 @@ variables with the same name, add the line, like `total@10`.
 
 If a name isn't found, Vestigium suggests close ones, or lists the function's variables.
 
+The value of a plain enum is shown with its name, as in `examples/door.rs`:
+
+```
+  #2  Locked (2) -> Open (1)  by door::push at /home/me/vestigium/examples/door.rs:24 (offset 0x60a)
+```
+
 Numbers are shown as the variable's type says, so they can be negative or have
 decimals. With an address, whole numbers are never negative. Add `-D arg=signed`
 or `-D arg=float` to change that.
@@ -125,7 +131,8 @@ writes: 4
 ```
 
 Add `-D arg=json` at the end to get the history as one line of JSON, for other
-programs to read. Each value is a list of bytes.
+programs to read. Each value is a list of bytes. For an enum, `names` has the name of each
+number, where a negative number is written without its sign, so -1 in one byte is 255.
 
 A program that writes the value many times takes a while: 20,000 writes took
 about 6 seconds in one test on Linux. Most of that is Wasmtime switching
